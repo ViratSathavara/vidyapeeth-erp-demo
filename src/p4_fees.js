@@ -152,7 +152,12 @@ FORM.collect=(f,d)=>{
   ui.exp=null;ui.split=null;closeLayer();renderPage();showReceipt(p,true);
 };
 /* everything that happens after a successful payment (spec §5.2): invoice no + PDF, email, notification to the student, live update for staff */
+function trustAlert(p,stage){
+  if(typeof Trust==='undefined')return
+  try{Trust.office(p,stage)}catch(err){toast('Trust alert could not be saved. Check browser storage.')}
+}
 function afterPayment(p){
+  trustAlert(p,'Fee recorded')
   const s=stu(p.studentId);
   /* change 14: a UPI payment has no invoice no. yet. The student sees it as paid; staff with "Confirm UPI payments" are asked to check it and add the number */
   if(p.needsRc){
@@ -302,6 +307,7 @@ ACT.rcConfirm=el=>{need('fees.confirm','confirm UPI payments');const p=db.paymen
 FORM.rcConfirm=(f,d)=>{need('fees.confirm','confirm UPI payments');const p=db.payments.find(x=>x.id===f.dataset.id);if(!p||!p.needsRc)throw new Error('This payment already has its invoice no.');guardStudent(p.studentId);if(p.status!=='SUCCESS')throw new Error('Only a successful payment can be confirmed');
   const s=stu(p.studentId);const rc=rcCheck(d.rc,payCourse(p),p.id);const u=cur();
   p.rc=rc;p.needsRc=false;p.rcAt=Date.now();p.rcBy=u.name;p.rcById=u.id;p.confirmedBy=u.name;p.confirmedAt=p.rcAt;if(u.signId)p.signId=u.signId; /* change 23: signed by the person who confirmed it */const cn=capText(d.cnote,'Remarks',200);if(cn)p.confirmNote=cn;
+  trustAlert(p,'Invoice issued');
   log('UPI payment confirmed','Payment',rc,{invoiceNo:''},{invoiceNo:rc,student:s.enrol,amount:inr(p.amount),utr:p.upiRef||''});
   if(db.settings.mail.sendReceipts)queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Fee invoice ${p.rc} - ${db.college.short}`});
   notify('payment',`Your fee invoice ${rc} is ready`,`${inr(p.amount)} · Semester ${p.sem}. Open Fees to download it.`,{students:[s.id],portal:'sfees',tone:'good',self:true});

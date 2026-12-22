@@ -1044,9 +1044,248 @@ input.inl[type=date]{width:152px;padding-right:28px;background-position:right 7p
   .tablewrap>table.matrix>tbody>tr>td:has(>input[type=checkbox])::before{font-size:12px;text-transform:none;letter-spacing:0;color:var(--fg)}
   .tablewrap>table.matrix>tbody>tr>td:first-child{min-width:0;max-width:none}
 }
+.trust{color-scheme:light;background:#f3f6f8;color:#172d40;font:15px/1.5 system-ui;height:auto;overflow:auto;margin:0}
+.trust #root{display:block;min-height:100vh;height:auto;overflow:visible}
+.trust [hidden]{display:none!important}
+.trust header,.trust .row,.trust .bar,.trust nav{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.trust header{padding:16px 5vw;background:#132f43;color:white;font-weight:650}
+.trust header>b{padding:10px;border-radius:12px;background:#50e0ba;color:#123747}
+.trust header div,.trust .bar>div,.trust .row>:first-child{margin-right:auto}
+.trust small{display:block;font-size:12px;letter-spacing:.035em;color:#52677a}
+.trust header small{color:#bce3df}
+.trust main{display:block;width:min(1100px,92vw);margin:32px auto;height:auto;overflow:visible;padding-bottom:64px}
+.trust main.welcome{max-width:760px;margin:8vh auto}
+.trust h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em;line-height:1.15;margin:8px 0 16px}
+.trust h2{font-size:20px;margin:0 0 14px}
+.trust p{margin:12px 0;color:#486174}
+.trust section,.trust article,.trust .tiles a{display:block;padding:clamp(14px,2vw,24px);border:1px solid #d6e0e6;background:white;border-radius:18px;margin:14px 0;overflow-wrap:anywhere}
+.trust nav{gap:6px;margin:15px 0}
+.trust button,.trust a,.trust input,.trust select,.trust textarea{font:inherit;min-height:42px;padding:9px 14px;background:white;border:1px solid #ccd9df;border-radius:10px;color:#17374b;text-decoration:none;max-width:100%}
+.trust button,.trust a{cursor:pointer;font-weight:600}
+.trust button:hover,.trust a:hover,.trust .chosen,.trust .tiles a.chosen{color:#075b54;background:#dcf6ee;border-color:#168278}
+.trust .primary{background:#086b61;color:white;border-color:#086b61}
+.trust .metrics,.trust .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.trust .tiles{grid-template-columns:1fr 1fr}
+.trust .metrics strong,.trust .tiles strong,.trust details strong{display:block;font-size:24px;letter-spacing:-.04em}
+.trust .row{padding:15px 0;border-bottom:1px solid #e5eaed}
+.trust .tag{color:#125952;background:#e1f5ef;border-radius:30px;padding:6px 12px;font-size:13px}
+.trust form{display:grid;gap:15px;max-width:620px}
+.trust label{display:grid;gap:6px;font-weight:600}
+.trust input,.trust select,.trust textarea{width:100%;box-sizing:border-box}
+.trust .switch{display:flex;align-items:center;gap:7px;font-size:14px}
+.trust input[type=checkbox]{appearance:none;cursor:pointer;min-height:24px;width:44px;height:24px;background:#697c8b;border-radius:30px;padding:2px}
+.trust input[type=checkbox]:before{display:block;content:"";width:18px;height:18px;border-radius:50%;background:white}
+.trust input:checked{background:#086b61}
+.trust input:checked:before{transform:translateX(19px)}
+.trust [role=status]:not(:empty){background:#fff1ce;padding:12px;border-radius:10px}
+.trust details{margin:16px 0;cursor:pointer}
+.trust img{max-width:100%;max-height:360px}
+@media(max-width:760px){.trust .metrics{grid-template-columns:1fr 1fr}.trust .row>:first-child{width:100%}.trust .metrics strong{font-size:17px}.trust nav button{font-size:13px;padding:6px 9px}.trust .tiles{grid-template-columns:1fr}.trust main{margin-top:16px}}
+@media print{.trust header,.trust nav,.trust .bar,.trust button,.trust details,.trust [role=status]{display:none!important}.trust .paper{border:none}}
 </style>
 <div id="root"></div><div id="layer"></div><div id="dlg"></div>
 <script>
+// Shared synthetic demo state. Role selection simulates sign-in, never server authorization.
+const Trust = (() => {
+ const key='karve-demo-v2',roles={super:'Agency super admin',admin:'Trust admin',reader:'Trust read-only',principal:'Principal',clerk:'Clerk'}
+ const sites=['NPCTE','BHMS']
+ const users=['super','admin','reader',...sites.flatMap(site=>[site+'-principal',site+'-clerk'])]
+ const role=id=>id.split('-').pop()
+ const name=id=>(id.includes('-')?id.split('-')[0]+' · ':'')+roles[role(id)]
+ const scope=(id,site)=>users.includes(id)&&sites.includes(site)&&(!id.includes('-')||id.startsWith(site+'-'))
+ const manager=id=>['super','admin'].includes(id)
+ const defaults=id=>({app:true,email:manager(id),whatsapp:false})
+ const seed=()=>({
+  people:[{id:'B101',name:'Mira Shah',batch:'2026',fee:9500000,email:'mira@example.invalid'},
+   {id:'B102',name:'Dev Patel',batch:'2025',fee:8500000,email:''},
+   {id:'B103',name:'Aarav Joshi',batch:'2026',fee:9500000,email:'aarav@example.invalid'}],
+  payments:[],events:[],messages:[],prefs:{},reminders:[],next:1
+ })
+ const read=()=>JSON.parse(localStorage.getItem(key)||'null')||seed()
+ const save=d=>localStorage.setItem(key,JSON.stringify(d))
+ const money=p=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(p/100)
+ function prefs(d,id){return d.prefs[id]||defaults(id)}
+ function emit(d,site,key,text){
+  if(d.events.some(e=>e.site===site&&e.key===key))return
+  const event={site,key,text,at:Date.now()}
+  d.events.unshift(event)
+  for(const id of users.filter(id=>scope(id,site))){
+   const channels=Object.keys(prefs(d,id)).filter(c=>prefs(d,id)[c])
+   if(channels.length)d.messages.unshift({...event,id,channels,seen:false})
+  }
+ }
+ function setting(d,actor,id,channel,value){
+  if(!users.includes(id)||!users.includes(actor)||actor==='reader'||(!manager(actor)&&id!==actor)||!['app','email','whatsapp'].includes(channel))throw Error('Access denied')
+  d.prefs[id]={...prefs(d,id),[channel]:!!value}
+ }
+ function office(p,stage){
+  const d=read()
+  emit(d,'NPCTE',p.id+'-'+stage,stage+' · '+money(p.amount)+' · '+p.mode+(p.rc?' · Invoice '+p.rc:' · Confirmation pending'))
+  save(d)
+ }
+ const due=(d,s)=>s.fee-d.payments.filter(p=>p.student===s.id).reduce((a,p)=>a+p.amount,0)
+ function record(d,actor,form){
+  if(!scope(actor,'BHMS')||actor==='reader')throw Error('Read-only access')
+  const s=d.people.find(s=>s.id===form.student)
+  if(!s||!Number.isSafeInteger(form.amount)||form.amount<=0||form.amount>due(d,s))throw Error('Check the amount against the remaining fee.')
+  if(!['Cash','Cheque','UPI'].includes(form.method)||!form.ref?.trim()||!form.image)throw Error('Choose a method, reference and sample evidence.')
+  const ref=form.ref.trim().toUpperCase()
+  if(d.payments.some(p=>p.ref===ref))throw Error('That reference has already been recorded.')
+  const p={...form,ref,id:'P'+(d.payments.length+1),by:actor,at:Date.now()}
+  delete p.verified;delete p.invoice
+  d.payments.unshift(p)
+  emit(d,'BHMS',p.id,'Payment recorded · '+money(p.amount)+' · '+p.method+' · '+p.student+' · Awaiting review')
+  return p
+ }
+ function advance(d,actor,id,step){
+  const p=d.payments.find(p=>p.id===id)
+  if(!p||!manager(actor))throw Error('Admin access required')
+  if(step==='verify'&&!p.verified&&p.image){p.verified=actor;p.checkedAt=Date.now()}
+  else if(step==='issue'&&p.verified&&!p.invoice){
+   p.invoice='BHMS-'+String(d.next++).padStart(5,'0');p.issuedAt=Date.now();p.issuer=actor
+  }else throw Error('Review the current payment status first.')
+  emit(d,'BHMS',id+step,(p.invoice?'Invoice issued · '+p.invoice:'Evidence verified')+' · '+p.student+' · '+money(p.amount))
+ }
+ return {key,roles,sites,users,role,name,scope,manager,read,save,seed,money,prefs,emit,office,setting,due,record,advance}
+})()
+if(typeof module!=='undefined'&&module.exports)module.exports=Trust
+function trustDemo(){
+ const T=Trust,root=document.getElementById('root')
+ document.body.className='trust'
+ document.title='Karve Trust · Institution desk'
+ const e=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const date=t=>new Date(t).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'})
+ const btn=(a,label,id='',cls='')=>`<button class="${cls}" data-go="${a}" data-key="${e(id)}">${e(label)}</button>`
+ const field=(label,key,type='text',attr='required')=>`<label>${label}<input name="${key}" type="${type}" ${attr}></label>`
+ const empty=t=>`<p class="quiet">${t}</p>`
+ const metric=(l,v)=>`<article><small>${l}</small><strong>${v}</strong></article>`
+ const store='karve-demo-actor'
+ let actor=sessionStorage.getItem(store)||'',site=new URLSearchParams(location.search).get('site')||'BHMS'
+ if(!T.sites.includes(site))site='BHMS'
+ if(!T.scope(actor,site))actor=''
+ let view='Overview',selected='',query='',feedback=''
+ const admin=()=>T.manager(actor)
+ const canEnter=()=>actor!=='reader'&&T.scope(actor,site)
+ const sample='sample'
+ const status=p=>p.invoice?'Invoiced':p.verified?'Verified':'Review pending'
+ function render(){
+ const d=T.read(),office=JSON.parse(localStorage.getItem('npcte_dev_erp_v1')||'{}')
+ const np=site==='NPCTE',people=np?(office.students||[]):d.people
+ const rows=np?(office.payments||[]).filter(p=>p.status==='SUCCESS'):d.payments
+ const amount=rows.reduce((sum,p)=>sum+p.amount,0)
+ const options=T.users.filter(id=>T.scope(id,site))
+ const inbox=d.messages.filter(m=>m.id===actor&&m.channels.includes('app'))
+ const unread=inbox.filter(m=>!m.seen).length
+ const header=`<header><b>KT</b><div>Karve Trust<small>INSTITUTION DESK · SAMPLE DATA</small></div>${actor?`<span>${T.name(actor)}</span>${btn('logout','Sign out')}`:''}</header>`
+ if(!actor){
+ root.innerHTML=header+`<main class="welcome"><small>STAFF WORKSPACE</small><h1>Choose your institution</h1><p>Explore the fee cycle with sample records. No messages leave this browser.</p><div class="tiles">${T.sites.map(s=>`<a href="?site=${s}" class="${s===site?'chosen':''}"><strong>${s}</strong>${s==='BHMS'?'Bank receipts & verification':'B.Ed and M.Ed · College office'}</a>`).join('')}</div><section><h2>Sign in to ${site}</h2><form id="signin"><label>Demo account<select name="actor">${options.map(id=>`<option value="${id}">${T.name(id)}</option>`).join('')}</select></label><button class="primary">Open workspace →</button></form><p>Role simulation · Use fictional details only.</p></section></main>`
+ return
+ }
+ const tabs=['Overview','Students','Payments','Invoices','Reminders','Inbox','Preferences']
+ const student=id=>d.people.find(s=>s.id===id)
+ const entry=canEnter()&&!np?btn('entry','+ Record fee','','primary'):''
+ const officeLink=np&&actor!=='reader'?'<a class="primary" href="?office=1">NPCTE staff sign-in →</a>':''
+ const nav=`<nav>${tabs.map(v=>btn('tab',v+(v==='Inbox'&&unread?' ('+unread+')':''),v,view===v?'chosen':'')).join('')}</nav>`
+ const item=p=>{
+ const s=np?people.find(s=>s.id===p.studentId):student(p.student)
+ return `<div class="row" data-search><div><b>${e(s?.name||'Student')}</b><small>${e(p.invoice||p.rc||p.ref||'Pending')} · ${e(p.method||p.mode)}</small></div><strong>${T.money(p.amount)}</strong><span class="tag">${np?(p.needsRc?'Pending':'Recorded'):status(p)}</span>${btn('detail',p.invoice?'View invoice':'Details',p.id)}</div>`}
+ const table=list=>list.length?list.map(item).join(''):empty('No matching records yet.')
+ const search='<input type="search" aria-label="Filter records" placeholder="Search name, ID or reference…">'
+ let body=''
+ if(view==='Overview'){
+ body=`<div class="metrics">${metric('Students',people.length)}${metric('Recorded fees',T.money(amount))}${metric('Awaiting review',rows.filter(p=>np?p.needsRc:!p.verified).length)}${metric('Invoices',rows.filter(p=>p.invoice||p.rc).length)}</div>
+ <section><h2>Recent payments</h2>${table(rows.slice(0,5))}</section>
+ <section><h2>Activity · ${site}</h2>${d.events.filter(m=>m.site===site).slice(0,6).map(m=>`<p>${e(m.text)}<small>${date(m.at)}</small></p>`).join('')||empty('Recorded payments and invoices appear here.')}</section>`
+ }
+ if(view==='Students')body=`<section>${search}${!np&&canEnter()?btn('add','+ Add student'):''}${people.map(s=>`<div class="row" data-search><div><b>${e(s.name)}</b><small>${e(s.enrol||s.id)} · ${e(s.course||s.batch)}</small></div>${np?e(s.status):`<strong>${T.money(T.due(d,s))} remaining</strong>${canEnter()?btn('entry','Record fee',s.id):''}`}</div>`).join('')||empty('Open the staff demo to initialise sample records.')}</section>`
+ if(view==='add')body=`<section><form id="person">${field('Name','name') }${field('Batch year','batch','number','min="2000" max="2100" required')}${field('Total fee (₹)','fee','number','min="1" max="10000000" step=".01" required')}${field('Email (optional)','email','email','')}<button class="primary">Save student</button></form></section>`
+ if(view==='Payments'||view==='Invoices')body=`<section>${search}${table(view==='Payments'?rows:rows.filter(p=>p.invoice||p.rc))}</section>`
+ const choices=d.people.filter(s=>T.due(d,s)>0).map(s=>`<option value="${s.id}" ${selected===s.id?'selected':''}>${e(s.name)} · ${T.money(T.due(d,s))} remaining</option>`).join('')
+ if(view==='entry')body=`<section><h2>Record a bank receipt or UPI payment</h2><p>Enter a payment already made. No money is collected here.</p><form id="payment"><label>Student<select required name="student">${choices}</select></label>
+ ${field('Amount (₹)','amount','number','min=".01" step=".01" required')}<label>Method<select name="method"><option>Cash</option><option>Cheque</option><option>UPI</option></select></label>
+ ${field('Bank receipt number or UPI reference','ref')}<label>Evidence<select name="source"><option value="sample">Use sample receipt</option><option value="file">Choose a fictional PNG or JPEG</option></select></label><label hidden>Sample image · max 350 KB<input type="file" name="image" accept="image/png,image/jpeg"></label><button class="primary">Save for review</button></form></section>`
+ if(view==='detail'){
+ const p=rows.find(p=>p.id===selected)
+ if(!p){view='Payments';return render()}
+ const s=np?people.find(s=>s.id===p.studentId):student(p.student)
+ body=`<section class="paper"><small>KARVE TRUST · ${site} · DEMO</small><h2>${p.invoice||p.rc?'Fee invoice '+e(p.invoice||p.rc):'Payment details'}</h2><h1>${T.money(p.amount)}</h1><p>${e(s?.name)} · ${e(s?.enrol||s?.id)}</p><p>${e(p.method||p.mode)} · ${e(p.ref||p.upiRef||p.rc)}</p><p>${date(p.issuedAt||p.at||p.entryAt)}</p>
+ ${np?'':`<p>Recorded by ${T.name(p.by)}${p.verified?' · Verified by '+T.name(p.verified):''}</p>
+ <details ${p.invoice?'':'open'}><summary>Payment evidence</summary>${p.image===sample?`<article>Sample receipt · ${e(p.ref)}<strong>${T.money(p.amount)}</strong>${e(p.method)} · ${e(p.student)}</article>`:`<img alt="Sample payment evidence" src="${e(p.image)}">`}</details>
+ ${!p.invoice&&admin()?btn(p.verified?'issue':'verify',p.verified?'Issue invoice':'I checked the evidence · Verify',p.id,'primary'):''}`}
+ ${p.invoice||p.rc?btn('print','Print / Save PDF'):''}${btn('tab','All payments','Payments')}</section>`
+ }
+ if(view==='Reminders'){
+ body=`<section><h2>Fee reminders</h2>${np?'<p>Use the office fee dues screen to save reminders. Email previews require an address.</p>':canEnter()?`<form id="remind"><label>Student<select required name="student">${choices}</select></label><label>Message<textarea name="body" required>Kindly contact the accounts office regarding your pending fee.</textarea></label><button class="primary">Save reminder</button></form>`:''}
+ ${(np?office.reminders||[]:d.reminders).map(r=>`<p>${e(r.body)}<small>${e(r.preview||r.title)}</small></p>`).join('')}</section>`
+ }
+ if(view==='Preferences'){
+ const ids=admin()?T.users:[actor]
+ body=`<section><h2>Fee and invoice alerts</h2><p>Applies to future events. Email and WhatsApp create previews only. In-app alerts appear in each recipient’s inbox.</p>${ids.map(id=>`<div class="row"><b>${T.name(id)}</b>${['app','email','whatsapp'].map((c,i)=>`<label class="switch"><input type="checkbox" role="switch" data-id="${id}" data-channel="${c}" ${T.prefs(d,id)[c]?'checked':''} ${actor==='reader'?'disabled':''}>${['In-app','Email','WhatsApp'][i]}</label>`).join('')}</div>`).join('')}</section>`
+ }
+ if(view==='Inbox'){
+ const list=d.messages.filter(m=>m.id===actor&&m.channels.includes('app'))
+ const out=d.messages.filter(m=>admin()||m.id===actor).filter(m=>m.channels.some(c=>c!=='app'))
+ body=`<section><h2>My alerts</h2>${list.length?btn('read','Mark all read'):''}${list.map(m=>`<p>${m.seen?'':'● '}${m.site} · ${e(m.text)}<small>${date(m.at)}</small></p>`).join('')||empty('No alerts yet.')}</section><section><h2>Message previews</h2><p>Simulated only · No external delivery</p>${out.map(m=>`<article><small>${T.name(m.id)} · ${m.channels.filter(c=>c!=='app').map(c=>c==='email'?'Email':'WhatsApp').join(' + ')} · ${date(m.at)}</small>${m.site} · ${e(m.text)}</article>`).join('')||empty('No outgoing previews.')}</section>`
+ }
+ root.innerHTML=header+`<main><div class="bar"><div><small>${site} / STAFF DEMO</small><h1>${({entry:'Record fee',add:'Add student',detail:'Payment'})[view]||view}</h1></div>${!actor.includes('-')?btn('switch','Switch to '+(np?'BHMS':'NPCTE')):''}${officeLink}${entry}</div>${nav}<div role="status">${e(feedback)}</div>${body}</main>`
+ feedback=''
+ }
+ function fail(err){const box=root.querySelector('[role=status]');if(box)box.textContent=err.name==='QuotaExceededError'?'Storage full. Use a smaller image.':err.message}
+ root.onclick=ev=>{
+ const b=ev.target.closest('button[data-go]');if(!b)return
+ const {go,key}=b.dataset,d=T.read()
+ try{
+ if(go==='print')return window.print()
+ if(go==='logout'){sessionStorage.removeItem(store);actor=''}
+ if(go==='switch'&&!actor.includes('-')){site=site==='BHMS'?'NPCTE':'BHMS';history.replaceState(null,'','?site='+site);view='Overview'}
+ if(go==='tab')view=key
+ if(['add','entry','detail'].includes(go)){view=go;selected=key}
+ if(['verify','issue'].includes(go)){T.advance(d,actor,key,go);T.save(d);feedback=go==='issue'?'Invoice issued.':'Verified. The invoice can now be issued.'}
+ if(go==='read'){d.messages.filter(m=>m.id===actor).forEach(m=>m.seen=true);T.save(d)}
+ render()
+ }catch(err){fail(err)}
+ }
+ root.oninput=ev=>{if(ev.target.type==='search')root.querySelectorAll('[data-search]').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(ev.target.value.toLowerCase()))}
+ root.onchange=ev=>{
+ const el=ev.target
+ if(el.name==='source'){const input=el.form.elements.image;input.closest('label').hidden=el.value===sample;input.required=el.value!==sample}
+ if(el.dataset.channel)try{const d=T.read();T.setting(d,actor,el.dataset.id,el.dataset.channel,el.checked);T.save(d);root.querySelector('[role=status]').textContent='Saved for future alerts.'}catch(err){el.checked=!el.checked;fail(err)}
+ }
+ root.onsubmit=async ev=>{
+ ev.preventDefault()
+ const form=ev.target,f=Object.fromEntries(new FormData(form))
+ try{
+ if(form.id==='signin'&&T.scope(f.actor,site)){actor=f.actor;sessionStorage.setItem(store,actor);view='Overview';return render()}
+ if(!canEnter()||site!=='BHMS')throw Error('Read-only access')
+ let image=sample
+ if(form.id==='payment'&&f.source==='file'){
+ if(!['image/jpeg','image/png'].includes(f.image.type)||f.image.size>350*1024)throw Error('Choose a PNG or JPEG below 350 KB.')
+ image=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f.image)})
+ if(!form.isConnected)return
+ }
+ const d=T.read()
+ if(form.id==='person'){
+ if(!f.name.trim())throw Error('Enter a name.')
+ d.people.push({...f,name:f.name.trim(),fee:Math.round(+f.fee*100),id:'B'+(101+d.people.length)})
+ view='Students'
+ }
+ if(form.id==='payment'){
+ const p=T.record(d,actor,{student:f.student,method:f.method,amount:Math.round(+f.amount*100),ref:f.ref,image})
+ selected=p.id;view='detail';feedback='Payment saved for review. See Inbox for notification previews.'
+ }
+ if(form.id==='remind'){
+ const s=d.people.find(s=>s.id===f.student)
+ if(!s)throw Error('No outstanding fees.')
+ feedback=s.email?'Email preview · '+s.email:'Saved only · No email on file'
+ d.reminders.unshift({body:f.body,preview:s.name+' · '+feedback})
+ }
+ T.save(d);render()
+ }catch(err){fail(err)}
+ }
+ window.addEventListener('storage',ev=>{if((ev.key===T.key||ev.key==='npcte_dev_erp_v1')&&!root.querySelector('form'))render()})
+ render()
+}
+if(new URLSearchParams(location.search).get("office")!=="1"){trustDemo()}else{(function(){
 /* ---------- password gate: the demo holds real college data (src/p0_vault.js, encrypted) ----------
    The page asks for the demo password, derives the key in the browser (PBKDF2-SHA256) and decrypts the data
    (AES-256-GCM). A wrong password cannot decrypt anything: the data in the page is unreadable without it.
@@ -2044,7 +2283,7 @@ function renderLogin(msg){
   $('#root').innerHTML=`<div class="login"><section class="login-art"><div><div class="brandline">${LOGO()}<span>${E(c.trust)}</span></div><h1>${E(c.name)}</h1><p>B.Ed and M.Ed college office: students, semester fees, invoices, audit and notices in one place. Students use the same address as an app on their phone.</p></div>
    <div class="points"><span>Cash, Cheque, UPI and Expense in one ledger</span><span>Invoice PDF and email for every payment</span><span>Staff notifications</span></div>
    <small class="artfoot">${E(c.address)} · ${E(c.phone)}</small></section>
-   <section class="login-form"><div><h2>Sign in</h2><p class="muted" style="margin:4px 0 0">Development demo · Sample data · Staff access only.</p></div>
+   <section class="login-form"><div><a href="?site=NPCTE">← Trust desk</a><h2>Sign in</h2><p class="muted" style="margin:4px 0 0">Development demo · Sample data · Staff access only.</p></div>
    <div id="loginInstall" class="install-holder"></div>
    <form data-form="login" class="grid" style="gap:12px">${msg?`<div class="err" role="alert">${E(msg)}</div>`:''}
     <div class="field"><label class="label" for="lu">Staff username or email</label><input id="lu" name="u" autocomplete="username" required autocapitalize="off" spellcheck="false"></div>
@@ -2128,7 +2367,7 @@ function renderApp(){
    <div class="rail-scrim" data-act="railClose"></div>
    <main><div class="topbar"><button class="iconbtn menu-btn" data-act="railOpen" type="button" aria-label="Open menu" aria-controls="rail" aria-expanded="false">${ICON_MENU}</button>
     <div class="tb-brand">${LOGO()}<b>${E(db.college.short)}</b></div><div class="crumb" id="crumb"></div>
-    <div class="tb-end">${portal?'':courseSwitch()}<span id="tbInstall" class="install-holder"></span>${bellHtml()}<button class="iconbtn" data-act="theme" type="button" title="Switch between light and dark theme" aria-label="Dark mode">${isDark()?ICON_SUN:ICON_MOON}<span class="lbl sr">${isDark()?'Light mode':'Dark mode'}</span></button>
+    <div class="tb-end"><a href="?site=NPCTE" class="btn sm">Trust</a>${portal?'':courseSwitch()}<span id="tbInstall" class="install-holder"></span>${bellHtml()}<button class="iconbtn" data-act="theme" type="button" title="Switch between light and dark theme" aria-label="Dark mode">${isDark()?ICON_SUN:ICON_MOON}<span class="lbl sr">${isDark()?'Light mode':'Dark mode'}</span></button>
     ${portal?'':`<button class="iconbtn" data-act="logout" type="button" title="Sign out" aria-label="Sign out">${ICON_OUT}</button>`}</div></div>
     <div id="installSlot" class="install-holder"></div><div id="notifySlot" class="install-holder"></div>${portal?'':'<div id="signSlot" class="install-holder"></div>'}<div id="page"></div></main>
    ${portal?`<nav class="btabs" id="btabs" aria-label="Student menu"></nav>`:''}</div>`;
@@ -2647,7 +2886,12 @@ FORM.collect=(f,d)=>{
   ui.exp=null;ui.split=null;closeLayer();renderPage();showReceipt(p,true);
 };
 /* everything that happens after a successful payment (spec §5.2): invoice no + PDF, email, notification to the student, live update for staff */
+function trustAlert(p,stage){
+  if(typeof Trust==='undefined')return
+  try{Trust.office(p,stage)}catch(err){toast('Trust alert could not be saved. Check browser storage.')}
+}
 function afterPayment(p){
+  trustAlert(p,'Fee recorded')
   const s=stu(p.studentId);
   /* change 14: a UPI payment has no invoice no. yet. The student sees it as paid; staff with "Confirm UPI payments" are asked to check it and add the number */
   if(p.needsRc){
@@ -2797,6 +3041,7 @@ ACT.rcConfirm=el=>{need('fees.confirm','confirm UPI payments');const p=db.paymen
 FORM.rcConfirm=(f,d)=>{need('fees.confirm','confirm UPI payments');const p=db.payments.find(x=>x.id===f.dataset.id);if(!p||!p.needsRc)throw new Error('This payment already has its invoice no.');guardStudent(p.studentId);if(p.status!=='SUCCESS')throw new Error('Only a successful payment can be confirmed');
   const s=stu(p.studentId);const rc=rcCheck(d.rc,payCourse(p),p.id);const u=cur();
   p.rc=rc;p.needsRc=false;p.rcAt=Date.now();p.rcBy=u.name;p.rcById=u.id;p.confirmedBy=u.name;p.confirmedAt=p.rcAt;if(u.signId)p.signId=u.signId; /* change 23: signed by the person who confirmed it */const cn=capText(d.cnote,'Remarks',200);if(cn)p.confirmNote=cn;
+  trustAlert(p,'Invoice issued');
   log('UPI payment confirmed','Payment',rc,{invoiceNo:''},{invoiceNo:rc,student:s.enrol,amount:inr(p.amount),utr:p.upiRef||''});
   if(db.settings.mail.sendReceipts)queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Fee invoice ${p.rc} - ${db.college.short}`});
   notify('payment',`Your fee invoice ${rc} is ready`,`${inr(p.amount)} · Semester ${p.sem}. Open Fees to download it.`,{students:[s.id],portal:'sfees',tone:'good',self:true});
@@ -4224,7 +4469,7 @@ function ntHtml(){
   const u=cur();const st=ui.nt=ui.nt||{f:'all',n:30};const all=ntMine(u);const un=all.filter(n=>!n.read).length;
   const list=all.filter(n=>st.f==='all'||(st.f==='unread'?!n.read:ntCat(n.k).g===st.f));const shown=list.slice(0,st.n);
   return`<button class="btn x" data-act="close">Close</button><h2>Notifications</h2><p class="muted" style="margin:2px 0 12px">${un?`${un} unread`:'You are all caught up'}</p>
-   <div class="tabs" role="tablist" style="margin-bottom:10px">${[['all','All'],['unread','Unread'+(un?` (${un})`:'')],['fees','Fees'],['notices','Notices']].map(([k,l])=>`<button role="tab" aria-selected="${st.f===k}" data-act="ntF" data-f="${k}">${E(l)}</button>`).join('')}</div>
+   <div class="tabs" role="tablist" style="margin-bottom:10px">${[['all','All'],['unread','Unread'+(un?` (${un})`:'')],['fees','Fees']].map(([k,l])=>`<button role="tab" aria-selected="${st.f===k}" data-act="ntF" data-f="${k}">${E(l)}</button>`).join('')}</div>
    <div class="actions" style="margin-bottom:12px"><button class="btn" data-act="ntReadAll" ${un?'':'disabled'}>Mark all as read</button><label class="chk"><input type="checkbox" data-change="mute" ${muted()?'':'checked'}> Sound</label></div>
    <div class="ntlist">${shown.length?shown.map(ntItem).join(''):`<p class="note">${all.length?'Nothing here.':'No notifications yet.'}</p>`}</div>
    ${list.length>shown.length?`<div class="actions" style="justify-content:center;margin-top:12px"><button class="btn" data-act="ntMore">Show older</button></div>`:''}`;
@@ -4263,6 +4508,7 @@ function bootApp(){
 }
 /* the password gate (p0b_gate.js) decrypts the college data first, then starts the app */
 gateStart(bootApp);
+})();}
 </script>
 
 </body></html>

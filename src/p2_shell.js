@@ -8,7 +8,7 @@ function renderLogin(msg){
   $('#root').innerHTML=`<div class="login"><section class="login-art"><div><div class="brandline">${LOGO()}<span>${E(c.trust)}</span></div><h1>${E(c.name)}</h1><p>B.Ed and M.Ed college office: students, semester fees, invoices, audit and notices in one place. Students use the same address as an app on their phone.</p></div>
    <div class="points"><span>Cash, Cheque, UPI and Expense in one ledger</span><span>Invoice PDF and email for every payment</span><span>Staff notifications</span></div>
    <small class="artfoot">${E(c.address)} · ${E(c.phone)}</small></section>
-   <section class="login-form"><div><h2>Sign in</h2><p class="muted" style="margin:4px 0 0">Development demo · Sample data · Staff access only.</p></div>
+   <section class="login-form"><div><a href="?site=NPCTE">← Trust desk</a><h2>Sign in</h2><p class="muted" style="margin:4px 0 0">Development demo · Sample data · Staff access only.</p></div>
    <div id="loginInstall" class="install-holder"></div>
    <form data-form="login" class="grid" style="gap:12px">${msg?`<div class="err" role="alert">${E(msg)}</div>`:''}
     <div class="field"><label class="label" for="lu">Staff username or email</label><input id="lu" name="u" autocomplete="username" required autocapitalize="off" spellcheck="false"></div>
@@ -92,7 +92,7 @@ function renderApp(){
    <div class="rail-scrim" data-act="railClose"></div>
    <main><div class="topbar"><button class="iconbtn menu-btn" data-act="railOpen" type="button" aria-label="Open menu" aria-controls="rail" aria-expanded="false">${ICON_MENU}</button>
     <div class="tb-brand">${LOGO()}<b>${E(db.college.short)}</b></div><div class="crumb" id="crumb"></div>
-    <div class="tb-end">${portal?'':courseSwitch()}<span id="tbInstall" class="install-holder"></span>${bellHtml()}<button class="iconbtn" data-act="theme" type="button" title="Switch between light and dark theme" aria-label="Dark mode">${isDark()?ICON_SUN:ICON_MOON}<span class="lbl sr">${isDark()?'Light mode':'Dark mode'}</span></button>
+    <div class="tb-end"><a href="?site=NPCTE" class="btn sm">Trust</a>${portal?'':courseSwitch()}<span id="tbInstall" class="install-holder"></span>${bellHtml()}<button class="iconbtn" data-act="theme" type="button" title="Switch between light and dark theme" aria-label="Dark mode">${isDark()?ICON_SUN:ICON_MOON}<span class="lbl sr">${isDark()?'Light mode':'Dark mode'}</span></button>
     ${portal?'':`<button class="iconbtn" data-act="logout" type="button" title="Sign out" aria-label="Sign out">${ICON_OUT}</button>`}</div></div>
     <div id="installSlot" class="install-holder"></div><div id="notifySlot" class="install-holder"></div>${portal?'':'<div id="signSlot" class="install-holder"></div>'}<div id="page"></div></main>
    ${portal?`<nav class="btabs" id="btabs" aria-label="Student menu"></nav>`:''}</div>`;

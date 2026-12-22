@@ -15,7 +15,7 @@ function ntHtml(){
   const u=cur();const st=ui.nt=ui.nt||{f:'all',n:30};const all=ntMine(u);const un=all.filter(n=>!n.read).length;
   const list=all.filter(n=>st.f==='all'||(st.f==='unread'?!n.read:ntCat(n.k).g===st.f));const shown=list.slice(0,st.n);
   return`<button class="btn x" data-act="close">Close</button><h2>Notifications</h2><p class="muted" style="margin:2px 0 12px">${un?`${un} unread`:'You are all caught up'}</p>
-   <div class="tabs" role="tablist" style="margin-bottom:10px">${[['all','All'],['unread','Unread'+(un?` (${un})`:'')],['fees','Fees'],['notices','Notices']].map(([k,l])=>`<button role="tab" aria-selected="${st.f===k}" data-act="ntF" data-f="${k}">${E(l)}</button>`).join('')}</div>
+   <div class="tabs" role="tablist" style="margin-bottom:10px">${[['all','All'],['unread','Unread'+(un?` (${un})`:'')],['fees','Fees']].map(([k,l])=>`<button role="tab" aria-selected="${st.f===k}" data-act="ntF" data-f="${k}">${E(l)}</button>`).join('')}</div>
    <div class="actions" style="margin-bottom:12px"><button class="btn" data-act="ntReadAll" ${un?'':'disabled'}>Mark all as read</button><label class="chk"><input type="checkbox" data-change="mute" ${muted()?'':'checked'}> Sound</label></div>
    <div class="ntlist">${shown.length?shown.map(ntItem).join(''):`<p class="note">${all.length?'Nothing here.':'No notifications yet.'}</p>`}</div>
    ${list.length>shown.length?`<div class="actions" style="justify-content:center;margin-top:12px"><button class="btn" data-act="ntMore">Show older</button></div>`:''}`;
