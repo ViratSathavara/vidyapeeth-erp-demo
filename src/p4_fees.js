@@ -79,9 +79,7 @@ function collectForm(s,m,mode){
    <div class="actions span"><button class="btn primary big">Save cash payment · issue invoice</button></div></form>`;
   if(mode==='CHEQUE')return`<form data-form="collect" data-mode="CHEQUE" class="form">${amt}${F('chequeNo','Cheque no.',{req:true,attrs:'inputmode="numeric" maxlength="10"'})}${F('bank','Bank',{req:true,attrs:'maxlength="60" list="banks"'})}<datalist id="banks"><option>State Bank of India</option><option>Bank of Baroda</option><option>Mehsana Urban Co-op Bank</option><option>HDFC Bank</option><option>ICICI Bank</option></datalist>
    ${F('chequeDate','Cheque date',{type:'date',val:T,req:true})}${F('invoiceDate','Invoice date',{type:'date',val:T,req:true,attrs:`max="${T}"`})}${F('note','Remarks (optional)',{span:1,attrs:'maxlength="200" placeholder="Any note about this payment"'})}<div class="actions span"><button class="btn primary big">Save cheque payment · issue invoice</button></div></form>`;
-  if(mode==='UPI'){const pv=upiInvoiceDate(Date.now());return`<form data-form="upiPay" class="form">${amt}${F('note','Remarks (optional)',{span:1,attrs:'maxlength="200" placeholder="Any note about this payment"'})}<div class="field"><span class="label">Invoice date</span><div class="ro">${fmtD(pv)} <small class="muted">(payment date + 1 day, set automatically)</small></div></div>
-   <p class="note span">A UPI order is created with ${E(db.settings.upi.provider)} (${E(db.settings.upi.mode)}). The student scans the QR with Google Pay or any UPI app. The payment becomes Success only when the gateway's verified webhook arrives — never from this screen.</p>
-   <div class="actions span"><button class="btn primary big">Create UPI request · show QR</button></div></form>`}
+  if(mode==='UPI')return `<form data-form="collect" data-mode="UPI" class="form">${amt}${F('upiRef','UPI transaction reference',{req:true})}${F('note','Remarks (optional)',{attrs:'maxlength="200"'})}<p>Record a payment already received. Confirm the invoice number separately.</p><button class="btn primary">Record UPI payment</button></form>`;
   return'';
 }
 /* change 4: under By Cash, two optional parts that do not go to the bank.
@@ -139,7 +137,7 @@ FORM.collect=(f,d)=>{
   const mode=f.dataset.mode;if(!PAY_MODES.includes(mode))throw new Error('Choose Cash, Cheque or UPI');need('fees.collect','collect fees');
   const c=ui.col;const s=stu(c.sid);if(!s||s.status!=='ACTIVE')throw new Error('Choose an active student');guardStudent(s.id);const m=semSummary(s,c.sem);
   const o={sem:c.sem,mode,amount:amountOf(d,m),batch:cleanBatch(d.batch),invoiceDate:d.invoiceDate,note:capText(d.note,'Remarks',200),rc:d.rc};
-  /* change 4: the optional expense / cash-in-hand parts of a cash fee */
+  if(mode==='UPI'){o.upiRef=capText(d.upiRef,'UPI reference',80);if(!o.upiRef||db.payments.some(p=>p.upiRef&&p.upiRef.toLowerCase()===o.upiRef.toLowerCase()))throw Error('Enter a unique UPI reference')}
   const sp=mode==='CASH'&&ui.split&&ui.split.sid===s.id?ui.split:null;
   if(sp&&(sp.exp||sp.cih)){need('expenses.manage','keep part of a cash fee as expense or cash in hand');
     if(sp.exp){const items=readExpItems(ui.exp&&ui.exp.sid===s.id?ui.exp.rows:[]);if(!items.length)throw new Error('Add the expense details');o.expenseItems=items;o.reason=items.map(x=>x.reason).join('; ').slice(0,300)}
@@ -166,105 +164,6 @@ function afterPayment(p){
   notify('payment',`${modeName(p.mode)} payment · ${s.name}`,`${inr(p.amount)} for semester ${p.sem} · ${p.rc}`,{roles:['Super Admin','Principal','Clerk'],staff:'fees',tab:'receipts',tone:'good',sid:s.id});
 }
 
-/* ---------- UPI: PaymentProvider adapter (spec §5.4) ---------- */
-/* The interface the server implements: createOrder, verifyWebhook, getStatus. Razorpay / Cashfree / PhonePe adapters and a Google Pay stub plug in here.
-   In the demo the "gateway" is simulated in the browser and signs its webhook with a secret the UI code never uses to mark a payment. */
-const PaymentProviders={
-  Razorpay:{name:'Razorpay'},Cashfree:{name:'Cashfree'},PhonePe:{name:'PhonePe PG'},GooglePay:{name:'Google Pay (stub, off until approved)',stub:true}};
-const GW_SECRET=uid('whsec_');
-const sig=(s)=>{let h=2166136261;for(const ch of s+GW_SECRET){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(16)};
-const provider={
-  createOrder(s,sem,amount,by){const o={id:'order_'+Math.random().toString(36).slice(2,12),studentId:s.id,sem,amount,status:'CREATED',createdAt:Date.now(),by,provider:db.settings.upi.provider,vpa:db.settings.upi.vpa};db.upiOrders.unshift(o);if(db.upiOrders.length>200)db.upiOrders.length=200;return o},
-  verifyWebhook(evt){return !!evt&&evt.signature===sig(evt.orderId+'|'+evt.status+'|'+evt.amount+'|'+evt.paidAt)},
-  getStatus(id){const o=db.upiOrders.find(x=>x.id===id);return o?o.status:'UNKNOWN'}};
-/* server side: the only place a UPI payment becomes SUCCESS */
-function handleUpiWebhook(evt){
-  if(!provider.verifyWebhook(evt)){log('Webhook rejected','UPI order',evt&&evt.orderId,null,null,'Bad signature');throw new Error('Webhook signature did not verify. Payment NOT marked.')}
-  const o=db.upiOrders.find(x=>x.id===evt.orderId);if(!o)throw new Error('Unknown order');if(o.status!=='CREATED')return null; /* webhooks may arrive twice: idempotent */
-  if(evt.status==='captured'){const s=stu(o.studentId);const p=recordPayment(s,{sem:o.sem,mode:'UPI',amount:o.amount,batch:o.batch,paidAt:evt.paidAt,upiRef:evt.utr,providerTxnId:evt.txnId});p.by='UPI · '+o.provider;if(o.note)p.note=o.note;if(o.studentNote)p.studentNote=o.studentNote;p.orderId=o.id;o.status='PAID';o.paymentId=p.id;afterPayment(p);return p}
-  o.status='FAILED';o.failedAt=evt.paidAt;const s=stu(o.studentId);
-  log('UPI payment failed','UPI order',o.id,null,{amount:inr(o.amount),student:s.enrol});
-  notify('payfail','UPI payment failed',`${inr(o.amount)} for semester ${o.sem} did not go through. No money was taken.`,{students:[s.id],portal:'sfees',tone:'bad',self:true});
-  notify('payfail',`UPI payment failed · ${s.name}`,`${inr(o.amount)} · semester ${o.sem}`,{sid:s.id,roles:['Super Admin','Principal','Clerk'],staff:'fees',tab:'receipts',tone:'bad'});
-  return null;
-}
-/* ---------- UPI flow (office and student portal) ----------
-   1. An order is created for an exact amount (office: Collect → UPI; student: Fees → Pay with UPI).
-   2. A real QR code is shown. Live mode: upi://pay with the college merchant VPA (dynamic QR from the gateway).
-      Sandbox / demo: the QR opens our demo UPI payment page, so no real money can move by mistake.
-   3. The office can also send the request to the student's portal (notification + "Pay now" there).
-   4. Only the verified gateway webhook marks it paid → invoice, email, notifications; every open screen updates by itself. */
-const UPI_TTL=15*60*1000;
-const orderOf=id=>db.upiOrders.find(x=>x.id===id);
-const orderLive=o=>o&&o.status==='CREATED'&&Date.now()-o.createdAt<UPI_TTL;
-const payPageUrl=o=>`${location.origin}/?pay=${encodeURIComponent(o.id)}`;
-function upiLink(o){const s=stu(o.studentId);return`upi://pay?pa=${encodeURIComponent(o.vpa)}&pn=${encodeURIComponent(db.college.short)}&am=${(o.amount/100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(s.enrol+' Sem '+o.sem+' tuition fee')}&tr=${encodeURIComponent(o.id)}`}
-const qrTarget=o=>db.settings.upi.mode==='Live'?upiLink(o):payPageUrl(o);
-function expireOrders(){let n=0;db.upiOrders.forEach(o=>{if(o.status==='CREATED'&&Date.now()-o.createdAt>=UPI_TTL){o.status='EXPIRED';n++}});return n}
-function upiBox(o){
-  const s=stu(o.studentId);const st=isStudentUser(cur());expireOrders();const p=o.paymentId&&db.payments.find(x=>x.id===o.paymentId);
-  if(o.status==='PAID'&&p)return`<div class="paydone"><div class="tick"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M10 16.5l4 4 8-9"/></svg>Payment received</div>
-    <p style="margin:6px 0 12px"><b>${inr(o.amount)}</b> · ${E(s.name)} · Semester ${o.sem} · ${p.needsRc?(st?'your invoice will be issued after the college office confirms the payment':'<b>add the invoice no.</b> to issue the invoice'):`invoice <b class="mono">${E(p.rc)}</b>`}</p>
-    <div class="actions" style="justify-content:flex-end"><button class="btn" data-act="closeDialog">Close</button>${p.needsRc?(!st&&can('fees.confirm')?`<button class="btn primary" data-act="rcConfirm" data-id="${E(p.id)}">Add invoice no.</button>`:''):`<button class="btn primary" data-act="viewReceipt" data-id="${E(p.id)}">Open invoice</button>`}</div></div>`;
-  if(o.status!=='CREATED')return`<p class="err" style="margin:0 0 10px">${o.status==='FAILED'?'The payment failed. No money was taken.':o.status==='CANCELLED'?'This payment request was cancelled.':'This QR has expired (15 minutes).'}</p><div class="actions" style="justify-content:flex-end"><button class="btn" data-act="closeDialog">Close</button></div>`;
-  const left=Math.max(0,Math.ceil((UPI_TTL-(Date.now()-o.createdAt))/60000));const live=db.settings.upi.mode==='Live';
-  return`<div class="upi-wrap"><div class="qr">${qrSvg(qrTarget(o))}</div>
-   <div class="upi-info"><div class="amt-big">${inr(o.amount)}</div><div>${E(s.name)} · ${E(s.enrol)}</div><small class="muted">Semester ${o.sem} tuition fee · Batch ${E(o.batch||defaultBatch(s))}</small>
-    <div class="waiting"><span class="spin" aria-hidden="true"></span> Waiting for payment… <small class="muted">QR valid ${left} min</small></div>
-    <p class="note" style="margin:6px 0 0">${st?'Scan with Google Pay, PhonePe, Paytm or any UPI app, or tap the button below.':'Show this QR to the student. They scan it with any UPI app and pay. This screen updates by itself.'}
-    ${live?'':'<br><b>Demo mode:</b> the QR opens the demo UPI payment page, so no real money moves.'} Invoice date will be ${fmtD(upiInvoiceDate(Date.now()))} (payment date + 1 day).</p></div></div>
-   <div class="actions" style="margin-top:12px">
-    ${st?`<a class="btn primary big" href="${E(live?upiLink(o):payPageUrl(o))}" ${live?'':'data-act="openPayPage" data-id="'+E(o.id)+'"'}>Pay ${inr(o.amount)} in UPI app</a>`:`<button class="btn primary" data-act="upiSend" data-id="${E(o.id)}" ${o.sentAt?'disabled':''}>${o.sentAt?'Sent to student portal ✓':'Send to student portal'}</button><button class="btn" data-act="upiShare" data-id="${E(o.id)}">Share pay link</button>${live?'':`<button class="btn" data-act="openPayPage" data-id="${E(o.id)}">Open pay page (demo scan)</button>`}`}
-    <button class="btn danger" data-act="upiCancel" data-id="${E(o.id)}">Cancel request</button></div>
-   ${st||live?'':`<details class="panel sim" style="margin-top:12px"><summary><b>Demo gateway</b> <small class="muted">(in the live system the bank calls our server)</small></summary><div class="actions" style="margin-top:8px"><button class="btn" data-act="gwFail" data-id="${E(o.id)}">Webhook: payment failed</button><button class="btn primary" data-act="gwOk" data-id="${E(o.id)}">Webhook: payment captured</button></div></details>`}`;
-}
-let upiOpen='',upiTimer=0;
-function upiDialog(o){upiOpen=o.id;dialog(`<h3>Pay ${inr(o.amount)} with UPI</h3><p class="muted mono" style="margin:0 0 10px;font-size:12px">Order ${E(o.id)}</p><div id="upiBox" data-st="${E(o.status+(o.sentAt?'s':''))}">${upiBox(o)}</div>`,'UPI payment');
-  clearInterval(upiTimer);upiTimer=setInterval(upiRefresh,1500)}
-/* the waiting screen refreshes itself: a payment from another tab / the student's portal / the webhook shows up at once */
-function upiRefresh(){const box=document.getElementById('upiBox');if(!box||!upiOpen){clearInterval(upiTimer);upiOpen='';return}
-  const raw=lsGet(LS_KEY);if(raw){try{const n=JSON.parse(raw);if(n&&n.ver===DB_VER)db=n}catch(e){}}
-  expireOrders();const o=orderOf(upiOpen);if(!o)return;const was=box.dataset.st;const st=o.status+(o.sentAt?'s':'');box.dataset.st=st;
-  if(was!==st)box.innerHTML=upiBox(o);else if(o.status==='CREATED'){const m=box.querySelector('.waiting small');if(m)m.textContent=`QR valid ${Math.max(0,Math.ceil((UPI_TTL-(Date.now()-o.createdAt))/60000))} min`}
-  if(o.status!=='CREATED')clearInterval(upiTimer)}
-FORM.upiPay=(f,d)=>{
-  const u=cur();let s,sem;
-  if(isStudentUser(u)){s=stu(u.studentId);sem=+f.dataset.sem}else{need('fees.collect','collect fees');s=stu(ui.col.sid);sem=ui.col.sem;guardStudent(s&&s.id)}
-  if(!s||s.status!=='ACTIVE')throw new Error('Choose an active student');const m=semSummary(s,sem);const amount=amountOf(d,m);
-  const batch=isStudentUser(u)?(([...db.payments].reverse().find(p=>p.studentId===s.id&&p.batch)||{}).batch||defaultBatch(s)):cleanBatch(d.batch);
-  const o=provider.createOrder(s,sem,amount,u.name);Object.assign(o,{batch,source:isStudentUser(u)?'portal':'office',byRole:u.role});const rm=capText(d.note,'Remarks',200);if(rm){if(isStudentUser(u))o.studentNote=rm;else o.note=rm} /* change 17 */
-  log('UPI order created','UPI order',o.id,null,{student:s.enrol,sem,amount:inr(amount),from:o.source});save();closeLayer();closeDialog();upiDialog(o);
-};
-ACT.upiSend=el=>{need('fees.collect');const o=orderOf(el.dataset.id);if(!orderLive(o))throw new Error('This QR is no longer valid');const s=stu(o.studentId);o.sentAt=Date.now();
-  notify('payment',`Pay ${inr(o.amount)} · Semester ${o.sem}`,`The college office sent you a UPI payment request. Open Fees and tap Pay now.`,{students:[s.id],portal:'sfees',tone:'warn',self:true});
-  queueMail({kind:'payreq',orderId:o.id,studentId:s.id,to:[s.email],subject:`Pay ${rs(o.amount)} tuition fee - ${db.college.short}`});
-  log('UPI request sent to portal','UPI order',o.id,null,{student:s.enrol,amount:inr(o.amount)});save();upiRefresh();toast(`Sent to ${s.name}'s portal`)};
-ACT.upiShare=async el=>{const o=orderOf(el.dataset.id);if(!orderLive(o))throw new Error('This QR is no longer valid');const s=stu(o.studentId);
-  const text=`${db.college.short}: pay ${inr(o.amount)} tuition fee for semester ${o.sem} (${s.name}). Pay here: ${db.settings.upi.mode==='Live'?upiLink(o):payPageUrl(o)}`;
-  if(navigator.share){try{await navigator.share({title:'NPCTE fee payment',text});return}catch(e){if(e&&e.name==='AbortError')return}}
-  window.open(`https://wa.me/${s.phone?'91'+s.phone:''}?text=${encodeURIComponent(text)}`,'_blank','noopener')};
-ACT.upiCancel=el=>{const o=orderOf(el.dataset.id);if(!o||o.status!=='CREATED')return closeDialog();const u=cur();if(isStudentUser(u))guardStudent(o.studentId);else need('fees.collect');
-  o.status='CANCELLED';log('UPI request cancelled','UPI order',o.id);save();upiRefresh();toast('Payment request cancelled')};
-ACT.openPayPage=(el,e)=>{if(e)e.preventDefault();const o=orderOf(el.dataset.id);if(!o)return;
-  if(isStudentUser(cur())){location.href=payPageUrl(o);return}window.open(payPageUrl(o),'_blank','noopener')};
-function gwEvent(id,status){const o=orderOf(id);if(!o)throw new Error('Order not found');const paidAt=Date.now();const evt={orderId:o.id,status,amount:o.amount,paidAt,utr:'UTR'+Math.floor(Math.random()*9e11+1e11),txnId:'pay_'+Math.random().toString(36).slice(2,14)};evt.signature=sig(evt.orderId+'|'+evt.status+'|'+evt.amount+'|'+evt.paidAt);return evt}
-ACT.gwOk=el=>{const p=handleUpiWebhook(gwEvent(el.dataset.id,'captured'));save();renderPage();upiRefresh();toast(p?'UPI payment captured · '+p.rc:'This order was already handled')};
-ACT.gwFail=el=>{handleUpiWebhook(gwEvent(el.dataset.id,'failed'));save();renderPage();upiRefresh();toast('Payment failed. No money was taken.',true)};
-
-/* ---------- demo UPI payment page (what a UPI app shows after scanning). Opened from the QR: /?pay=<order id> ---------- */
-function renderPayPage(id){
-  const root=$('#root');const o=orderOf(id);expireOrders();const s=o&&stu(o.studentId);
-  const shell=b=>`<main class="paypage"><div class="pp-card"><div class="pp-h"><div class="seal" aria-hidden="true">₹</div><div><b>UPI payment</b><small>Demo UPI app · sandbox</small></div></div>${b}</div></main>`;
-  if(!o){root.innerHTML=shell(`<p>This payment request is not on this device.</p><p class="note">The demo keeps its data in one browser. Open the QR on the same device as the office screen, or ask the office to use “Webhook: payment captured”. In the live system any phone can pay.</p><a class="btn primary" href="/">Open NPCTE</a>`);return}
-  if(o.status==='PAID'){const p=db.payments.find(x=>x.id===o.paymentId);root.innerHTML=shell(`<div class="paydone"><div class="tick"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M10 16.5l4 4 8-9"/></svg>Paid ${inr(o.amount)}</div><p>To ${E(db.college.short)} · ${E(s.name)} · Semester ${o.sem}</p>${p?`<p class="mono">UTR ${E(p.upiRef)} · ${p.needsRc?'Invoice: issued after the college office confirms':'Invoice '+E(p.rc)}</p>`:''}<a class="btn primary big" href="/">Done</a></div>`);return}
-  if(o.status!=='CREATED'){root.innerHTML=shell(`<p class="err">${o.status==='EXPIRED'?'This QR has expired.':o.status==='CANCELLED'?'This request was cancelled.':'This payment failed.'}</p><a class="btn" href="/">Back</a>`);return}
-  root.innerHTML=shell(`<div class="pp-amt">${inr(o.amount)}</div><div class="rline"><span>Pay to</span><b>${E(db.college.name)}</b></div><div class="rline"><span>UPI ID</span><span class="mono">${E(o.vpa)}</span></div>
-   <div class="rline"><span>For</span><span>${E(s.name)} · Sem ${o.sem} tuition fee</span></div><div class="rline"><span>Order</span><span class="mono" style="font-size:12px">${E(o.id)}</span></div>
-   <div class="actions" style="margin-top:16px"><button class="btn big" data-act="ppDecline" data-id="${E(o.id)}">Decline</button><button class="btn primary big" data-act="ppPay" data-id="${E(o.id)}">Pay ${inr(o.amount)}</button></div>
-   <p class="note">Demo: no real money moves. Tapping Pay sends the signed gateway webhook; the office screen and the student portal update at once.</p>`);
-}
-ACT.ppPay=el=>{const p=handleUpiWebhook(gwEvent(el.dataset.id,'captured'));save();ev('Form','UPI paid on pay page',el.dataset.id);renderPayPage(el.dataset.id);if(p)toast('Payment successful · '+p.rc)};
-ACT.ppDecline=el=>{handleUpiWebhook(gwEvent(el.dataset.id,'failed'));save();renderPayPage(el.dataset.id)};
 
 /* ---------- invoice view ----------
    change 28: there is no separate HTML invoice any more. The screen and Print show the PDF page itself: the same drawing code
@@ -333,18 +232,18 @@ CHG.dueAll=el=>{const f=duesFilter();pageRows(f,duesFiltered()).forEach(x=>el.ch
 function remindDialog(ids){
   need('notices.post','send reminders');if(!ids.length)throw new Error('Select at least one student');const one=ids.length===1&&stu(ids[0]);const sm=one&&feeSum(one);
   const firstDue=one&&sm.sems.find(x=>x.started&&x.due>0);
-  const msg=one?`Dear ${one.name}, Semester ${firstDue?firstDue.sem:''} fee ${inr(firstDue?firstDue.due:sm.payable)} is pending${firstDue&&firstDue.dueDate?` (due ${fmtD(firstDue.dueDate)})`:''}. Please pay at the accounts office or with UPI from the student portal. – ${db.college.short}`:`Dear student, your semester fee is pending. Please check the Fees page in the student portal and pay at the office or with UPI. – ${db.college.short}`;
-  drawer(`<button class="btn x" data-act="close">Close</button><h2>Send fee reminder</h2><p class="muted">${one?E(one.name)+' · '+inr(sm.payable)+' due':ids.length+' students'} · goes to their Notice Board with a live notification and phone popup.</p>
+  const msg=one?`Dear ${one.name}, Semester ${firstDue?firstDue.sem:''} fee ${inr(firstDue?firstDue.due:sm.payable)} is pending${firstDue&&firstDue.dueDate?` (due ${fmtD(firstDue.dueDate)})`:''}. Please pay at the accounts office. – ${db.college.short}`:`Dear student, your semester fee is pending. Please contact the accounts office. – ${db.college.short}`;
+  drawer(`<button class="btn x" data-act="close">Close</button><h2>Send fee reminder</h2><p class="muted">${one?E(one.name)+' · '+inr(sm.payable)+' due':ids.length+' students'} · Email will be queued where an address is available.</p>
    <form data-form="sendRemind" class="grid" style="gap:12px;margin-top:12px" data-ids="${E(ids.join(','))}">${F('title','Title',{val:one?'Fee pending – Semester '+(firstDue?firstDue.sem:''):'Fee reminder',req:true,attrs:'maxlength="80"'})}${F('body','Message',{type:'textarea',val:msg,req:true,rows:5,attrs:'maxlength="600"'})}
    <div class="actions"><button class="btn primary big">Send to ${ids.length} student${ids.length>1?'s':''}</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`,false,'Send fee reminder');
 }
 ACT.remindOne=el=>remindDialog([el.dataset.id]);
 ACT.remindSel=()=>remindDialog([...ui.dueSel]);
 ACT.remindAll=()=>remindDialog(duesFiltered().map(x=>x.s.id));
-FORM.sendRemind=(f,d)=>{need('notices.post');const ids=f.dataset.ids.split(',').filter(id=>stu(id));
+FORM.sendRemind=(f,d)=>{need('notices.post');const ids=f.dataset.ids.split(',').filter(id=>stu(id)&&mayStudent(id));
   const n={id:uid('n'),title:capText(d.title,'Title'),body:capText(d.body,'Message',600),audience:{type:'students',ids},isFeeAlert:true,isPublic:false,publishAt:Date.now(),createdBy:cur().name,attachment:null};
-  db.notices.unshift(n);publishNotice(n,'reminder');
-  ids.forEach(id=>{const s=stu(id);queueMail({kind:'reminder',studentId:id,to:[s.email],subject:`${n.title} - ${db.college.short}`,title:n.title,body:n.body})});log('Fee reminder sent','Notice',n.id,null,{to:ids.length+' students',title:n.title});ui.dueSel=new Set();save();closeLayer();renderPage();toast(`Reminder sent to ${ids.length} student${ids.length>1?'s':''}`)};
+  db.reminders=db.reminders||[];db.reminders.unshift(n);
+  let queued=0;for(const id of ids){const s=stu(id);if(s.email&&queueMail({kind:'reminder',studentId:id,to:[s.email],subject:n.title,title:n.title,body:n.body}).to.length)queued++}log('Reminder saved','Reminder',n.id,null,{queued});ui.dueSel=new Set();save();closeLayer();renderPage();toast('Reminder saved. Email queued: '+queued)};
 
 /* ---------- 4. invoices ---------- */
 function rcFilter(){return ui.f['fees.receipts']=Object.assign({q:'',mode:'',split:'',status:'',batch:'',ref:'',from:'',to:'',sort:'entry',dir:-1,page:0},ui.f['fees.receipts']||{})}

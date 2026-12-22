@@ -1,20 +1,20 @@
 /* =====================================================================
    Login, forced password change, app shell (sidebar, top bar, student bottom tabs)
    ===================================================================== */
-const DEMO_ACCTS=()=>{const s=db.students[0];return[['admin','admin123','Super Admin','Platform owner · everything'],['principal','principal123','Principal','B.Ed only'],['principalmed','principal123','Principal','M.Ed only'],['clerk','clerk123','Clerk / Accountant','B.Ed + M.Ed · fees, students'],[s?s.enrol.toLowerCase():'',(s&&(db.users.find(u=>u.id===s.userId)||{}).password)||'','Student',s?s.name+' · own portal':'']]};
+const DEMO_ACCTS=()=>{const s=db.students[0];return[['admin','admin123','Super Admin','Platform owner · everything'],['principal','principal123','Principal','B.Ed only'],['principalmed','principal123','Principal','M.Ed only'],['clerk','clerk123','Clerk / Accountant','B.Ed + M.Ed · fees, students']]};
 const LOGO=()=>`<div class="seal" aria-hidden="true">N</div>`;
 function renderLogin(msg){
   document.body.classList.remove('rail-lock','portal');const c=db.college;document.title='Sign in · '+c.short+' ERP';
   $('#root').innerHTML=`<div class="login"><section class="login-art"><div><div class="brandline">${LOGO()}<span>${E(c.trust)}</span></div><h1>${E(c.name)}</h1><p>B.Ed and M.Ed college office: students, semester fees, invoices, audit and notices in one place. Students use the same address as an app on their phone.</p></div>
-   <div class="points"><span>Cash, Cheque, UPI and Expense in one ledger</span><span>Invoice PDF and email for every payment</span><span>Live notifications for staff and students</span></div>
+   <div class="points"><span>Cash, Cheque, UPI and Expense in one ledger</span><span>Invoice PDF and email for every payment</span><span>Staff notifications</span></div>
    <small class="artfoot">${E(c.address)} · ${E(c.phone)}</small></section>
-   <section class="login-form"><div><h2>Sign in</h2><p class="muted" style="margin:4px 0 0">Staff use their username. Students use their enrolment number or email.</p></div>
+   <section class="login-form"><div><h2>Sign in</h2><p class="muted" style="margin:4px 0 0">Development demo · Sample data · Staff access only.</p></div>
    <div id="loginInstall" class="install-holder"></div>
    <form data-form="login" class="grid" style="gap:12px">${msg?`<div class="err" role="alert">${E(msg)}</div>`:''}
-    <div class="field"><label class="label" for="lu">Username, enrolment no. or email</label><input id="lu" name="u" autocomplete="username" required autocapitalize="off" spellcheck="false"></div>
+    <div class="field"><label class="label" for="lu">Staff username or email</label><input id="lu" name="u" autocomplete="username" required autocapitalize="off" spellcheck="false"></div>
     <div class="field"><label class="label" for="lp">Password</label><input id="lp" name="p" type="password" autocomplete="current-password" required></div>
     <button class="btn primary big">Sign in</button>
-    <p class="note" style="margin:0">Student and forgot your password? Contact the college office; only the office can reset it.</p></form>
+</form>
    <div><span class="label">Demo accounts (tap to fill)</span><div class="demo-accts" style="margin-top:8px">${DEMO_ACCTS().map(a=>`<button class="acct" type="button" data-act="fillLogin" data-u="${E(a[0])}" data-p="${E(a[1])}"><b>${E(a[2])}</b><small>${E(a[0])} / ${E(a[1])}</small><small>${E(a[3])}</small></button>`).join('')}</div></div>
    <div class="actions"><button class="btn sm" data-act="theme" type="button">Dark mode</button><button class="btn sm danger" data-act="resetDemo" type="button">Reset demo data</button></div></section></div>`;
   if(typeof renderInstallUI==='function')renderInstallUI();
@@ -26,13 +26,11 @@ const LOCK={};
 FORM.login=(f,d)=>{
   const id=d.u.trim().toLowerCase();const now=Date.now();
   const l=LOCK[id]=(LOCK[id]||[]).filter(t=>now-t<6e5);if(l.length>=5){renderLogin('Too many wrong attempts. Try again in 10 minutes.');return}
-  const st=db.students.find(s=>s.email&&s.email.toLowerCase()===id);
-  const u=db.users.find(x=>x.active&&x.password===d.p&&(x.username.toLowerCase()===id||(x.email&&x.email.toLowerCase()===id)||(st&&x.studentId===st.id)));
+  const u=db.users.find(x=>x.active&&x.role!=='Student'&&x.password===d.p&&(x.username.toLowerCase()===id||(x.email||'').toLowerCase()===id));
   if(!u){const ex=db.users.find(x=>x.username.toLowerCase()===id||(x.email||'').toLowerCase()===id);l.push(now);ntFailed(id,!!ex);
     if(ex)log('Sign-in failed','User',ex.username,null,null,'Wrong password');ev('Auth','Sign-in failed',id,{status:'fail',who:id});save();renderLogin(ex&&!ex.active?'This account is switched off. Ask the office.':'Wrong login or password.');return}
   delete LOCK[id];sesSet(u.id);u.lastLoginAt=now;ui.route=u.role==='Student'?'shome':'dashboard';ui.tab={};ui.f={};
   log('Signed in','User',u.username,null,null,u.role);ev('Auth','Signed in',u.username+' · '+device());ntSync();save();
-  if(u.role==='Student'&&u.mustChange)u.mustChange=false; /* students never set their own password (change 1) */
   if(u.mustChange){renderForceChange();return}
   setTimeout(()=>{if(typeof askNotifyGently==='function'&&cur())askNotifyGently()},1200);
   try{document.activeElement&&document.activeElement.blur()}catch(e){}
@@ -65,13 +63,12 @@ const NAV=[
  ['students','Students',()=>can('students.view'),()=>viewStudents()],
  ['fees','Fee Collection',()=>can('fees.view'),()=>viewFees()],
  ['audit','Audit',()=>canAny('audit.view','activity.view'),()=>viewAudit()],
- ['notices','Notice Board',()=>can('notices.post'),()=>viewNotices()],
  ['settings','Settings',()=>canAny('settings.manage','roles.manage','fees.setup'),()=>viewSettings()]];
-const SNAV=[['shome','Home',()=>true,()=>viewStudentHome()],['sfees','Fees',()=>true,()=>viewStudentFees()],['snotices','Notices',()=>true,()=>viewStudentNotices()],['sprofile','Profile',()=>true,()=>viewStudentProfile()]];
+const SNAV=[];
 const isPortal=u=>isStudentUser(u);
 const navFor=u=>u.role==='Student'?SNAV:NAV.filter(n=>n[2]());
 const NAV_GROUP={dashboard:'Overview',students:'Office',fees:'Office',audit:'Office',notices:'Communication',settings:'System'};
-const badgeCount=id=>{const u=cur();if(id==='snotices'&&u&&u.role==='Student')return unreadNotices(u);return 0};
+const badgeCount=()=>0;
 function badgeFor(id){const n=badgeCount(id);return n?`<span class="badge" title="${n} unread">${n}</span>`:''}
 const RAIL_KEY='npcte_erp_rail';const NAV_HIDDEN=new Set();
 const ICON_MENU=IC('<path d="M4 6h16M4 12h16M4 18h16"/>'),ICON_PANEL=IC('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'),ICON_X=IC('<path d="M6 6l12 12M18 6 6 18"/>');

@@ -81,14 +81,14 @@ function studentForm(s){
   const showEnrol=isNew||canChangeEnrol();
   ui.photo=d.photo||'';
   return`<button class="btn x" data-act="close">Close</button><h2>${isNew?'Add student':'Edit '+E(d.name)}</h2>
-  <p class="muted" style="margin:4px 0 14px">${isNew?'A login is created automatically and the login ID and password are emailed to the student.':'Enrolment no. '+E(d.enrol)}</p>
+  <p class="muted">Student records are managed by staff.</p>
   <form data-form="${isNew?'addStudent':'editStudent'}" ${isNew?'':`data-id="${E(d.id)}"`} class="grid" style="gap:18px" novalidate>
    <fieldset class="fs"><legend>Personal</legend><div class="form">
     ${F('name','Full name',{val:d.name,req:true,span:1,attrs:'maxlength="80" autocomplete="off"'})}
     ${F('gender','Gender',{val:d.gender,opts:[['','Select'],['F','Female'],['M','Male'],['O','Other']]})}
     ${F('dob','Date of birth',{type:'date',val:d.dob,attrs:`max="${T}"`})}
     ${F('phone','Mobile',{type:'tel',val:d.phone,req:true,attrs:'inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" data-live="loginPrev"'})}
-    ${F('email','Email',{type:'email',val:d.email,req:true,attrs:'maxlength="120" data-live="loginPrev"'})}
+    ${F('email','Email',{type:'email',val:d.email,attrs:'maxlength="120" data-live="loginPrev"'})}
     ${F('address','Address',{type:'textarea',val:d.address,span:1,rows:2})}
     <div class="field span"><span class="label">Photo</span><div class="photo-row"><div id="photoPrev">${ui.photo?`<img class="av lg" src="${E(ui.photo)}" alt="">`:`<div class="av lg">${E(initials(d.name||'?'))}</div>`}</div><label class="btn sm"><input type="file" accept="image/*" data-change="photo" class="sr"> Choose photo</label>${ui.photo?'<button type="button" class="btn sm" data-act="photoClear">Remove</button>':''}</div></div>
    </div></fieldset>
@@ -100,10 +100,6 @@ function studentForm(s){
     ${refField(d.ref||'')}
     ${isNew?'':F('status','Status',{val:d.status,opts:[['ACTIVE','Active'],['LEFT','Left'],['PASSED','Passed']]})}
    </div></fieldset>
-   ${isNew?`<fieldset class="fs"><legend>Student login</legend>
-    <div class="rline"><span>Login ID</span><b class="mono" id="lpId">${E(loginIdText(d.enrol,d.email))}</b></div>
-    <div class="rline"><span>Password</span><b class="mono" id="lpPw">${E(loginPwText(d.phone,d.admissionYear))}</b></div>
-    <p class="note" style="margin:8px 0 0">Password = first 5 digits of the mobile + @ + the year the batch starts (mobile 94290 86515, batch 2026-28 → 94290@2026). It is emailed to the student. Students cannot change it; only staff with the reset permission can.</p></fieldset>`:''}
    <fieldset class="fs"><legend>Category</legend><div class="form">
     ${F('category','Category',{val:d.category,opts:CATS.map(c=>[c,c]),req:true,attrs:'data-change="formCat"'})}
     <div class="field" id="fundWrap" ${fundingApplies(d.category)?'':'hidden'}><span class="label">Funding type *</span><div class="seg" role="radiogroup" aria-label="Funding type">
@@ -189,8 +185,8 @@ function readStudentForm(f,d,old){
   const name=capText(d.name,'Name');if(name.length<2)throw new Error('Enter the student\'s full name');
   const enrol=old?null:readEnrol(d.enrol,null); /* a new student: the office types the enrolment no. */
   const phone=String(d.phone||'').replace(/\D/g,'');if(!/^[6-9]\d{9}$/.test(phone))throw new Error('Enter a 10-digit mobile number');
-  const email=String(d.email||'').trim().toLowerCase();if(!MAIL_OK.test(email))throw new Error('Enter a valid email (login details are sent there)');
-  if(db.students.some(s=>s!==old&&s.email.toLowerCase()===email))throw new Error('Another student already uses this email');
+  const email=String(d.email||'').trim().toLowerCase();if(email&&!MAIL_OK.test(email))throw new Error('Enter a valid email');
+  if(email&&db.students.some(s=>s!==old&&(s.email||'').toLowerCase()===email))throw new Error('Another student already uses this email');
   if(!db.courses.some(c=>c.id===d.course)||!mayCourse(d.course))throw new Error('Choose a course you manage');
   const y=+d.admissionYear;if(!(y>=2015&&y<=+today().slice(0,4)+1))throw new Error('Check the admission year');
   if(!CATS.includes(d.category))throw new Error('Choose a category');
@@ -205,10 +201,10 @@ const linkRef=v=>{const r=refEnsure(v.ref,cur().name);v.ref=r?r.name:'';v.refId=
 FORM.addStudent=(f,d)=>{
   need('students.edit','add students');const v=linkRef(readStudentForm(f,d,null));
   const s=makeStudent({...v,fees:v.fees.map(x=>x.amount),dues:v.fees.map(x=>x.due),createdBy:cur().name,createdAt:Date.now()});
-  db.students.push(s);const u=createStudentLogin(s);
+  db.students.push(s);
   log('Student added','Student',s.enrol,null,{name:s.name,enrol:s.enrol,course:s.course,sem:s.sem,category:s.category,funding:s.funding,ref:s.ref,fees:s.fees.map(x=>inr(x.amount)).join(' / ')});
-  sendCredentials(s,u.password,'new');save();closeLayer();renderPage();openStudent(s.id);
-  toast(`${s.name} added · login ID and password are being emailed to ${s.email}`);
+  save();closeLayer();renderPage();openStudent(s.id);
+  toast(s.name+" added");
 };
 ACT.openStudentD=el=>{closeDialog();openStudent(el.dataset.id)};
 FORM.editStudent=(f,d)=>{
@@ -229,30 +225,6 @@ FORM.editStudent=(f,d)=>{
 };
 
 /* ---------- login details ---------- */
-function sendCredentials(s,pw,why){
-  const rec=queueMail({kind:'credentials',studentId:s.id,to:[s.email],subject:`Your ${db.college.short} student login`,why,pw});
-  s.cred={status:rec.status,at:Date.now(),to:s.email,mailId:rec.id};
-  notify('credentials',why==='new'?'Welcome to the NPCTE student portal':why==='reset'?'Your password was reset by the college office':'Your login details were sent again',`Check ${s.email} for your login ID and password.`,{students:[s.id],portal:'sprofile',self:true});
-}
-/* students never change or reset their own password (change 1). Staff with students.password resend or reset it. */
-const stuLogin=id=>{need('students.password','student passwords');guardStudent(id);const s=stu(id);const u=s&&db.users.find(x=>x.id===s.userId);if(!u)throw new Error('This student has no login');return{s,u}};
-ACT.resendCred=el=>{const{s,u}=stuLogin(el.dataset.id);
-  log('Login details resent','Student',s.enrol,null,null,'Current password emailed');sendCredentials(s,u.password,'resend');save();openStudent(s.id);toast('Login details are being emailed to '+s.email)};
-ACT.resetPw=el=>{const{s}=stuLogin(el.dataset.id);const def=studentPwOf(s);
-  dialog(`<h3>Reset password</h3><p class="muted" style="margin:0 0 14px">${E(s.name)} · ${E(s.enrol)}. The new password is emailed to ${E(s.email)}. The student cannot change it.</p>
-   <form data-form="stuPwReset" data-id="${E(s.id)}" class="grid" style="gap:12px">
-    <fieldset class="fs-plain pw-kind"><legend class="label">New password</legend>
-     <label class="chk"><input type="radio" name="kind" value="default" checked data-change="pwKind"> <span>Default rule: <b class="mono">${E(def)}</b><small class="muted" style="display:block">First 5 digits of the mobile @ the year the batch starts</small></span></label>
-     <label class="chk"><input type="radio" name="kind" value="custom" data-change="pwKind"> <span>Type a different password</span></label></fieldset>
-    <div class="field" id="pwCustom" hidden><label class="label" for="f_pw">Password *</label><input id="f_pw" name="pw" maxlength="40" autocomplete="off" spellcheck="false"><small class="muted">6 to 40 characters, no spaces.</small></div>
-    <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-act="closeDialog">Cancel</button><button class="btn primary">Reset and email</button></div></form>`,'Reset password')};
-CHG.pwKind=el=>{const c=el.value==='custom';const w=$('#pwCustom');if(w)w.hidden=!c;const i=$('#f_pw');if(i){i.required=c;if(c)i.focus()}};
-FORM.stuPwReset=(f,d)=>{const{s,u}=stuLogin(f.dataset.id);const custom=d.kind==='custom';
-  const pw=custom?String(d.pw||''):studentPwOf(s);
-  if(custom&&!/^\S{6,40}$/.test(pw))throw new Error('Password: 6 to 40 characters, no spaces');
-  u.password=pw;u.mustChange=false;delete LOCK[u.username];delete LOCK[(u.email||'').toLowerCase()]; /* a locked-out student can sign in again */
-  log('Student password reset','Student',s.enrol,null,null,custom?'Set by the office':'Reset to the default rule');
-  sendCredentials(s,pw,'reset');save();closeDialog();openStudent(s.id);toast('New password is being emailed to '+s.email)};
 
 /* ---------- profile ---------- */
 function semCards(s,o={}){
@@ -266,7 +238,6 @@ function semCards(s,o={}){
 function openStudent(id){
   if(!mayStudent(id))throw new Error('403 · Not allowed');const s=stu(id);if(!s)throw new Error('Student not found');const sm=feeSum(s);
   const pays=db.payments.filter(p=>p.studentId===s.id).sort((a,b)=>b.entryAt-a.entryAt);
-  const notes=db.notices.filter(n=>audienceStudents(n.audience).some(x=>x.id===s.id)&&n.publishAt<=Date.now()).sort((a,b)=>b.publishAt-a.publishAt);
   const trail=db.audit.filter(a=>a.entityId===s.enrol||pays.some(p=>p.rc===a.entityId)).slice(0,30);
   const u=db.users.find(x=>x.id===s.userId);const L=(k,v)=>`<div><span class="label">${E(k)}</span><b>${E(v||'—')}</b></div>`;
   const mail=s.cred?(db.outbox.find(o=>o.id===s.cred.mailId)||s.cred):null;
@@ -277,12 +248,6 @@ function openStudent(id){
    <h3>Semester fees ${pill('Due now '+inr(sm.payable),sm.payable?(sm.overdue?'bad':'warn'):'good')}</h3>${semCards(s,{collect:true})}
    <h3>Payments and invoices</h3><div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Invoice date</th><th>Batch</th><th>Sem</th><th>Mode</th><th class="num">Amount</th><th>Status</th><th>Remarks</th><th></th></tr></thead><tbody>
    ${pays.map(p=>`<tr><td class="mono">${p.needsRc?pill('Invoice no. pending','warn'):E(p.rc)}</td><td>${fmtD(p.invoiceDate)}</td><td class="mono">${E(batchOf(p))}</td><td>${p.sem}</td><td>${modePill(p.mode)}</td><td class="num amt">${inr(p.amount)}${splitLine(p)}</td><td>${payPill(p.status)}</td><td class="wrap"><small>${E(remarksText(p)||'—')}</small></td><td><button class="btn sm" data-act="viewReceipt" data-id="${E(p.id)}">Invoice</button></td></tr>`).join('')||'<tr><td colspan="9" class="empty">No payments yet.</td></tr>'}</tbody></table></div>
-   <h3>Login</h3><div class="panel" style="padding:12px"><div class="rline"><span>Login ID</span><b class="mono">${E(u?u.username:'—')} · ${E(s.email)}</b></div>
-    <div class="rline"><span>Credentials email</span><span>${mail?mailPill(mail.status)+' <small class="muted">'+E(fmtT(mail.sentAt||mail.at||mail.ts))+'</small>':pill('Not sent','warn')}</span></div>
-    <div class="rline"><span>Password</span><span>${u?(u.password===studentPwOf(s)?pill('Default rule','good')+' <small class="muted">mobile 5 digits @ batch year</small>':pill('Set by the office','acc')):'—'}</span></div>
-    <div class="rline"><span>Last sign-in</span><span>${u&&u.lastLoginAt?E(fmtT(u.lastLoginAt)):'Never'}</span></div>
-    ${can('students.password')?`<div class="actions" style="margin-top:8px"><button class="btn sm" data-act="resendCred" data-id="${E(s.id)}">Resend login details</button><button class="btn sm" data-act="resetPw" data-id="${E(s.id)}">Reset password</button></div>`:'<p class="note" style="margin:8px 0 0">Password reset is done by staff with the "Reset student passwords" permission.</p>'}</div>
-   <h3>Notices sent to this student</h3><div class="list">${notes.slice(0,8).map(n=>`<div class="li"><div><b>${E(n.title)}</b><small>${fmtT(n.publishAt)} · ${E(audienceLabel(n.audience))}</small></div>${n.isFeeAlert?pill('Fee alert','warn'):''}</div>`).join('')||'<p class="note">No notices yet.</p>'}</div>
    ${can('activity.view')?`<h3>Audit trail</h3><div class="list">${trail.map(a=>`<div class="li"><div><b>${E(a.action)}</b><small>${E(fmtT(a.at))} · ${E(a.actor)} (${E(a.role)})${a.after?' · '+E(diffText(a.before,a.after)):''}</small></div></div>`).join('')||'<p class="note">Nothing yet.</p>'}</div>`:''}`,true,s.name);
 }
 ACT.openStudent=el=>openStudent(el.dataset.id);
@@ -291,7 +256,7 @@ const diffText=(b,a)=>{if(!a)return'';return Object.keys(a).map(k=>`${k}: ${b&&b
 /* ---------- CSV import (spec §15.6: a template for students only) ---------- */
 const IMPORT_COLS=['enrol','name','gender','dob','phone','email','address','course','admissionYear','sem','category','funding','fee1','fee2','fee3','fee4','ref'];
 ACT.importStudents=()=>{need('students.edit');drawer(`<button class="btn x" data-act="close">Close</button><h2>Import students from CSV</h2>
-  <p class="muted">Save your Excel sheet as CSV with these columns (first row = headings). Enrolment no. (enrol, e.g. EN24022032) is required and must be new, dates as YYYY-MM-DD, course code (e.g. BED or MED), funding CASH or SCHOLARSHIP, fees in rupees (blank = default). Each imported student gets a login (password = first 5 digits of the mobile @ batch year) and an email.</p>
+  <p class="muted">Save your Excel sheet as CSV with these columns (first row = headings). Enrolment no. (enrol, e.g. EN24022032) is required and must be new, dates as YYYY-MM-DD, course code (e.g. BED or MED), funding CASH or SCHOLARSHIP, fees in rupees (blank = default). Email is optional.</p>
   <div class="actions" style="margin:10px 0"><button class="btn" data-act="importTpl">Download template</button><label class="btn"><input type="file" accept=".csv,text/csv" class="sr" data-change="importFile"> Choose CSV file</label></div>
   <div id="importOut"></div>`,true)};
 ACT.importTpl=()=>download('npcte-student-import-template.csv','﻿'+csvOf(IMPORT_COLS,[['EN'+today().slice(2,4)+'022032','Riya Patel','F','2003-04-15','9876543210','riya.patel@example.com','Mahesana','BED',today().slice(0,4),'1','SC','SCHOLARSHIP','30000','30000','30000','30000','COLLEGE']]),'text/csv;charset=utf-8');
@@ -301,8 +266,8 @@ CHG.importFile=el=>{const file=el.files&&el.files[0];if(!file)return;file.text()
   if(miss.length){$('#importOut').innerHTML=`<div class="err">Missing columns: ${E(miss.join(', '))}</div>`;return}
   const ok=[],bad=[];rows.forEach((r,i)=>{const d={};hd.forEach((h,j)=>d[h]=(r[j]||'').trim());d.course=(d.course||'').toUpperCase();d.funding=(d.funding||'CASH').toUpperCase();d.sem=d.sem||1;
     (course(d.course)?semsOf(d.course):SEMS).forEach(n=>{d['fee'+n]=d['fee'+n]||String(db.settings.feeDefault[d.course]?db.settings.feeDefault[d.course][n-1]/100:'');d['due'+n]=''});
-    try{ui.photo='';const v=readStudentForm(null,d,null);if(ok.some(x=>x.email===v.email))throw new Error('Email repeated in the file');if(ok.some(x=>x.enrol===v.enrol))throw new Error('Enrolment no. repeated in the file');ok.push(v)}catch(e){bad.push(`Row ${i+2}: ${e.message}`)}});
+    try{ui.photo='';const v=readStudentForm(null,d,null);if(v.email&&ok.some(x=>x.email===v.email))throw new Error('Email repeated in the file');if(ok.some(x=>x.enrol===v.enrol))throw new Error('Enrolment no. repeated in the file');ok.push(v)}catch(e){bad.push(`Row ${i+2}: ${e.message}`)}});
   ui.importRows=ok;$('#importOut').innerHTML=`<div class="panel" style="padding:12px"><p style="margin:0"><b>${ok.length}</b> ready to import${bad.length?`, <b class="t-bad">${bad.length}</b> with problems`:''}.</p>${bad.length?`<ul class="note">${bad.slice(0,20).map(b=>`<li>${E(b)}</li>`).join('')}</ul>`:''}
    ${ok.length?`<button class="btn primary" style="margin-top:10px" data-act="importGo">Import ${ok.length} students</button>`:''}</div>`}).catch(()=>toast('Could not read the file',true))};
-ACT.importGo=()=>{need('students.edit');const l=ui.importRows||[];l.forEach(v=>{v.dues=semsOf(v.course).map(n=>defaultDue(v.course,v.admissionYear,n));linkRef(v);const s=makeStudent({...v,fees:v.fees.map(x=>x.amount),createdBy:cur().name});db.students.push(s);const u=createStudentLogin(s);sendCredentials(s,u.password,'new')});
-  log('Students imported','Student','',null,{count:l.length});ui.importRows=null;save();closeLayer();renderPage();toast(`${l.length} students imported. Login emails are on their way.`)};
+ACT.importGo=()=>{need('students.edit');const l=ui.importRows||[];l.forEach(v=>{v.dues=semsOf(v.course).map(n=>defaultDue(v.course,v.admissionYear,n));linkRef(v);const s=makeStudent({...v,fees:v.fees.map(x=>x.amount),createdBy:cur().name});db.students.push(s);});
+  log('Students imported','Student','',null,{count:l.length});ui.importRows=null;save();closeLayer();renderPage();toast(l.length+' students imported')};

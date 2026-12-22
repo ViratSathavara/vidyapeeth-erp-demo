@@ -4,7 +4,7 @@
    Spec: docs/NPCTE-ERP-Phase1-Spec.md. Money is stored as integer paise.
    Dates are kept as ISO yyyy-mm-dd (Asia/Kolkata) and shown as DD-MM-YYYY.
    ===================================================================== */
-const LS_KEY='npcte_erp_v1', SES_KEY='npcte_erp_session_v1', THEME_KEY='npcte_erp_theme', DB_VER=4;
+const LS_KEY='npcte_dev_erp_v1', SES_KEY='npcte_dev_session_v1', THEME_KEY='npcte_erp_theme', DB_VER=4;
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* inr takes PAISE */
@@ -92,7 +92,7 @@ const PERMS=[
  ['fees.editdate','Edit invoice date of Cash / Cheque'],['expenses.manage','Split a cash fee: expense now / cash in hand'],
  ['cash.spend','Add expense from cash in hand'],['fees.setup','Fee setup (default fees, due dates, UPI)'],
  ['audit.view','Transactions audit and exports'],['audit.deposit','Deposit cash to the bank'],['activity.view','Activity log (every action)'],
- ['notices.post','Post notices and fee reminders'],['enquiries.view','Admission enquiries'],
+ ['notices.post','Send fee reminders'],['enquiries.view','Admission enquiries'],
  ['settings.manage','College settings'],['roles.manage','Roles and permissions']];
 const ROLE_NAMES=['Super Admin','Principal','Clerk','Student'];
 const STAFF_ROLES=['Principal','Clerk'];
@@ -100,7 +100,7 @@ const ALL_STAFF_PERMS=PERMS.map(p=>p[0]);
 const DEFAULT_ROLES=()=>({
  'Principal':ALL_STAFF_PERMS.slice(),
  'Clerk':['dashboard.view','students.view','students.edit','fees.view','fees.collect','fees.confirm','fees.cancel','fees.editdate','expenses.manage','cash.spend','audit.view','audit.deposit','notices.post','enquiries.view']});
-const cur=()=>db&&db.users.find(u=>u.id===sesGet()&&u.active);
+const cur=()=>db&&db.users.find(u=>u.id===sesGet()&&u.active&&u.role!=='Student');
 /* hierarchy: Super Admin > Principal > Clerk > Student. A lower role never gets a higher role's settings or sees its logs. */
 const ROLE_RANK={'Super Admin':3,'Principal':2,'Clerk':1,'Student':0};
 const PRINCIPAL_ONLY=['roles.manage','settings.manage','fees.setup'];

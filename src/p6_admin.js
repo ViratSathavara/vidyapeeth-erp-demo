@@ -2,59 +2,6 @@
    Notice Board (§8) · Audit (§7) · Settings, Roles & Permissions (§2, §11)
    ===================================================================== */
 
-/* ---------- notices ---------- */
-const MAX_ATT=450*1024;
-function publishNotice(n,cat){
-  if(n.publishAt>Date.now())return 0;n.sent=true;
-  const k=cat||'notice';
-  return notify(k,(n.isFeeAlert&&k==='notice'?'Fee alert: ':'')+n.title,String(n.body).slice(0,160),{audience:n.audience,key:'notice:'+n.id,portal:'snotices',staff:'notices',tone:n.isFeeAlert?'warn':'info',self:true});
-}
-/* scheduled notices go out when their time comes (the server does this with a job queue) */
-setInterval(()=>{if(!db||!cur())return;let n=0;db.notices.forEach(x=>{if(!x.sent&&x.publishAt<=Date.now()){n+=publishNotice(x)>0?1:0;x.sent=true}});if(n){save();updateBell()}},15000);
-const unreadNotices=u=>{if(!u||u.role!=='Student')return 0;const s=stu(u.studentId);const r=new Set(u.readNotices||[]);return studentNotices(s).filter(n=>!r.has(n.id)).length};
-const studentNotices=s=>db.notices.filter(n=>n.publishAt<=Date.now()&&audienceStudents(n.audience).some(x=>x.id===s.id)).sort((a,b)=>b.publishAt-a.publishAt);
-function viewNotices(){
-  need('notices.post','the notice board');const f=ui.f.notices=Object.assign({q:'',kind:''},ui.f.notices||{});const q=f.q.toLowerCase();
-  const inAud=a=>!a||a.type==='all'||(a.type==='course'||a.type==='sem')&&inScope(a.course)||a.type==='students'&&(a.ids||[]).some(id=>{const x=stu(id);return x&&inScope(x.course)});
-  const l=db.notices.filter(n=>inAud(n.audience)&&(!f.kind||(f.kind==='fee'?n.isFeeAlert:f.kind==='public'?n.isPublic:f.kind==='scheduled'?n.publishAt>Date.now():true))&&(!q||(n.title+' '+n.body).toLowerCase().includes(q))).sort((a,b)=>b.publishAt-a.publishAt);
-  return head('Notice Board','Notices reach students in their portal with a live notification, sound and a phone popup.','<button class="btn primary" data-act="newNotice">New notice</button>')+
-  `<div class="panel"><div class="filters"><input type="search" placeholder="Search notices" aria-label="Search notices" data-live="sq" data-scope="notices" value="${E(f.q)}">${sel('notices','kind','Type',[['','All notices'],['fee','Fee alerts'],['scheduled','Scheduled'],['public','Public (website)']])}</div>
-  <div class="nlist">${pageRows(f,l).map(n=>{const reach=audienceStudents(n.audience).length;const sched=n.publishAt>Date.now();return`<article class="ncard">
-   <div class="nc-h"><h3>${E(n.title)}</h3><div class="actions">${n.isFeeAlert?pill('Fee alert','warn'):''}${n.isPublic?pill('Public','acc'):''}${sched?pill('Scheduled '+fmtT(n.publishAt),'warn'):pill('Published','good')}</div></div>
-   <p>${E(n.body)}</p>${n.attachment?`<button class="lnk" data-act="openAtt" data-id="${E(n.id)}">📎 ${E(n.attachment.name)} (${fmtSize(n.attachment.size)})</button>`:''}
-   <small class="muted">${E(audienceLabel(n.audience))} · ${reach} student${reach===1?'':'s'} · ${sched?'goes out':'sent'} ${fmtT(n.publishAt)} · by ${E(n.createdBy)}</small>
-   <div class="actions" style="margin-top:8px"><button class="btn sm danger" data-act="delNotice" data-id="${E(n.id)}">Delete</button></div></article>`}).join('')||'<p class="empty">No notices yet.</p>'}</div>${pager('notices',l.length)}</div>`;
-}
-function noticeForm(){
-  const sts=vStudents().filter(s=>s.status==='ACTIVE').sort((a,b)=>a.name.localeCompare(b.name));
-  return`<button class="btn x" data-act="close">Close</button><h2>New notice</h2>
-  <form data-form="notice" class="grid" style="gap:12px;margin-top:12px">${F('title','Title',{req:true,attrs:'maxlength="100"'})}${F('body','Message',{type:'textarea',req:true,rows:5,attrs:'maxlength="2000"'})}
-   <div class="field"><span class="label">Attachment (PDF or image, optional, up to 450 KB)</span><label class="btn sm" style="width:fit-content"><input type="file" class="sr" accept="application/pdf,image/*" data-change="noticeFile"> Choose file</label><small id="attName" class="muted"></small></div>
-   <div class="form">${F('aud','Send to',{opts:[...(myCourses().length===db.courses.length?[['all','All students']]:[]),...scopeCourses().map(c=>['c:'+c.id,c.name+' (all semesters)']),['sem','A semester'],['students','Selected students'],['one','One student']],attrs:'data-change="audType"'})}
-    <div class="field" id="audSem" hidden><label class="label" for="f_semc">Semester</label><select id="f_semc" name="semc">${scopeCourses().flatMap(c=>semsOf(c.id).map(n=>`<option value="${c.id}-${n}">${E(c.name)} Sem ${n}</option>`)).join('')}</select></div></div>
-   <div class="field" id="audStu" hidden><span class="label">Students</span><input type="search" placeholder="Filter list" aria-label="Filter students" data-live="audFilter"><div class="picklist" id="audList">${sts.map(s=>`<label data-n="${E((s.name+' '+s.enrol).toLowerCase())}"><input type="checkbox" name="sid" value="${E(s.id)}"> ${E(s.name)} <small class="muted">${E(s.enrol)} · ${E(classLabel(s))}</small></label>`).join('')}</div></div>
-   <div class="form">${F('when','Publish at (optional · empty = now)',{type:'datetime-local'})}<div class="field"><span class="label">Tags</span><label class="chk"><input type="checkbox" name="fee"> Fee alert</label><label class="chk"><input type="checkbox" name="pub"> Public (show on college website)</label></div></div>
-   <div class="actions"><button class="btn primary big">Publish notice</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`;
-}
-ACT.newNotice=()=>{need('notices.post');ui.att=null;drawer(noticeForm(),true,'New notice');$('#f_title').focus()};
-CHG.audType=el=>{$('#audSem').hidden=el.value!=='sem';$('#audStu').hidden=!(el.value==='students'||el.value==='one');$$('#audList input').forEach(i=>i.type=el.value==='one'?'radio':'checkbox')};
-LIVE.audFilter=el=>{const q=el.value.toLowerCase();$$('#audList label').forEach(l=>l.hidden=!!q&&!l.dataset.n.includes(q))};
-CHG.noticeFile=el=>{const file=el.files&&el.files[0];if(!file)return;if(!/^(application\/pdf|image\/)/.test(file.type))throw new Error('Only PDF or image files');if(file.size>MAX_ATT)throw new Error('File is larger than 450 KB. In the live system files go to cloud storage; this demo keeps them in the browser.');
-  const r=new FileReader();r.onload=()=>{ui.att={name:file.name.slice(0,80),type:file.type,size:file.size,data:r.result};$('#attName').textContent=file.name+' · '+fmtSize(file.size)};r.readAsDataURL(file)};
-FORM.notice=(f,d)=>{
-  need('notices.post');const title=capText(d.title,'Title',100),body=capText(d.body,'Message',2000);if(title.length<3||body.length<3)throw new Error('Write a title and a message');
-  let a;const t=d.aud;if(t==='all'){if(myCourses().length!==db.courses.length)throw new Error('Choose one of your courses');a={type:'all'}}else if(/^c:/.test(t)){const c=t.slice(2);if(!mayCourse(c))throw new Error('Not your course');a={type:'course',course:c}}else if(t==='sem'){const[c,n]=d.semc.split('-');if(!mayCourse(c))throw new Error('Not your course');a={type:'sem',course:c,sem:+n}}
-  else{const ids=new FormData(f).getAll('sid').filter(id=>mayStudent(id));if(!ids.length)throw new Error('Choose at least one student');a={type:'students',ids:t==='one'?ids.slice(0,1):ids}}
-  let at=Date.now();if(d.when){at=new Date(d.when).getTime();if(!(at>0))throw new Error('Check the publish time');if(at<Date.now()-6e4)throw new Error('Publish time is in the past. Leave it empty to publish now.')}
-  const reach=audienceStudents(a).length;if(!reach)throw new Error('No active student is in this audience');
-  const n={id:uid('n'),title,body,audience:a,isFeeAlert:!!d.fee,isPublic:!!d.pub,publishAt:at,createdBy:cur().name,attachment:ui.att,sent:false};
-  db.notices.unshift(n);const sent=publishNotice(n);log('Notice posted','Notice',n.id,null,{title,to:audienceLabel(a),at:fmtT(at)});ui.att=null;
-  if(!save()){db.notices.shift();throw new Error('Not enough browser storage for this attachment. Try a smaller file.')}
-  closeLayer();renderPage();toast(at>Date.now()?`Scheduled for ${fmtT(at)} · ${reach} students`:`Published to ${reach} students${sent?' · live notification sent':''}`)};
-ACT.delNotice=el=>{need('notices.post');const n=db.notices.find(x=>x.id===el.dataset.id);confirmBox('Delete notice',`“${n.title}” will be removed from every student's notice board.`,'Delete',()=>{db.notices=db.notices.filter(x=>x!==n);log('Notice deleted','Notice',n.id,{title:n.title},null);save();renderPage();toast('Notice deleted')},true)};
-ACT.openAtt=el=>{const n=db.notices.find(x=>x.id===el.dataset.id);if(!n||!n.attachment)return;const u=cur();if(isStudentUser(u)&&!audienceStudents(n.audience).some(s=>s.id===u.studentId))throw new Error('403 · Not allowed');
-  const b=atob(n.attachment.data.split(',')[1]);const arr=new Uint8Array(b.length);for(let i=0;i<b.length;i++)arr[i]=b.charCodeAt(i);download(n.attachment.name,arr,n.attachment.type)};
-
 /* ---------- audit ---------- */
 function viewAudit(){
   const tabs=[];if(can('audit.view'))tabs.push(['tx','Transactions'],['cash','Cash']); /* change 7: cash (deposit, expenses, cash in hand, cash book) in one tab; cheque and UPI go to the bank directly */if(can('activity.view'))tabs.push(['activity','Activity log'],['events','Event log']);

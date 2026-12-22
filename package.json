@@ -7,9 +7,9 @@
     "start": "node serve.js",
     "build": "bash src/make-index.sh",
     "check": "bash src/make-index.sh --check",
-    "test": "node tests/logic.test.js"
+    "test": "node tests/logic.test.js && node --test tests/*.test.cjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13.0"
   }
 }
