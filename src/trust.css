@@ -1,0 +1,38 @@
+.trust{color-scheme:light;background:#f3f6f8;color:#172d40;font:15px/1.5 system-ui;height:auto;overflow:auto;margin:0}
+.trust #root{display:block;min-height:100vh;height:auto;overflow:visible}
+.trust [hidden]{display:none!important}
+.trust header,.trust .row,.trust .bar,.trust nav{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.trust header{padding:16px 5vw;background:#132f43;color:white;font-weight:650}
+.trust header>b{padding:10px;border-radius:12px;background:#50e0ba;color:#123747}
+.trust header div,.trust .bar>div,.trust .row>:first-child{margin-right:auto}
+.trust small{display:block;font-size:12px;letter-spacing:.035em;color:#52677a}
+.trust header small{color:#bce3df}
+.trust main{display:block;width:min(1100px,92vw);margin:32px auto;height:auto;overflow:visible;padding-bottom:64px}
+.trust main.welcome{max-width:760px;margin:8vh auto}
+.trust h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em;line-height:1.15;margin:8px 0 16px}
+.trust h2{font-size:20px;margin:0 0 14px}
+.trust p{margin:12px 0;color:#486174}
+.trust section,.trust article,.trust .tiles a{display:block;padding:clamp(14px,2vw,24px);border:1px solid #d6e0e6;background:white;border-radius:18px;margin:14px 0;overflow-wrap:anywhere}
+.trust nav{gap:6px;margin:15px 0}
+.trust button,.trust a,.trust input,.trust select,.trust textarea{font:inherit;min-height:42px;padding:9px 14px;background:white;border:1px solid #ccd9df;border-radius:10px;color:#17374b;text-decoration:none;max-width:100%}
+.trust button,.trust a{cursor:pointer;font-weight:600}
+.trust button:hover,.trust a:hover,.trust .chosen,.trust .tiles a.chosen{color:#075b54;background:#dcf6ee;border-color:#168278}
+.trust .primary{background:#086b61;color:white;border-color:#086b61}
+.trust .metrics,.trust .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.trust .tiles{grid-template-columns:1fr 1fr}
+.trust .metrics strong,.trust .tiles strong,.trust details strong{display:block;font-size:24px;letter-spacing:-.04em}
+.trust .row{padding:15px 0;border-bottom:1px solid #e5eaed}
+.trust .tag{color:#125952;background:#e1f5ef;border-radius:30px;padding:6px 12px;font-size:13px}
+.trust form{display:grid;gap:15px;max-width:620px}
+.trust label{display:grid;gap:6px;font-weight:600}
+.trust input,.trust select,.trust textarea{width:100%;box-sizing:border-box}
+.trust .switch{display:flex;align-items:center;gap:7px;font-size:14px}
+.trust input[type=checkbox]{appearance:none;cursor:pointer;min-height:24px;width:44px;height:24px;background:#697c8b;border-radius:30px;padding:2px}
+.trust input[type=checkbox]:before{display:block;content:"";width:18px;height:18px;border-radius:50%;background:white}
+.trust input:checked{background:#086b61}
+.trust input:checked:before{transform:translateX(19px)}
+.trust [role=status]:not(:empty){background:#fff1ce;padding:12px;border-radius:10px}
+.trust details{margin:16px 0;cursor:pointer}
+.trust img{max-width:100%;max-height:360px}
+@media(max-width:760px){.trust .metrics{grid-template-columns:1fr 1fr}.trust .row>:first-child{width:100%}.trust .metrics strong{font-size:17px}.trust nav button{font-size:13px;padding:6px 9px}.trust .tiles{grid-template-columns:1fr}.trust main{margin-top:16px}}
+@media print{.trust header,.trust nav,.trust .bar,.trust button,.trust details,.trust [role=status]{display:none!important}.trust .paper{border:none}}

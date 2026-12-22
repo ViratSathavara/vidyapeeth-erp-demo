@@ -69,7 +69,7 @@ function ntSync(){
   });
   ntPrune();
 }
-function ntSeed(){ntInit();db.notices.slice().reverse().forEach(n=>notify('notice',n.title,String(n.body||'').slice(0,140),{audience:n.audience,key:'notice:'+n.id,portal:'snotices',staff:'notices',self:true,ts:n.publishAt}));ntSync()}
+function ntSeed(){ntInit();ntSync()}
 
 /* repeated wrong passwords */
 const ntFails={};
