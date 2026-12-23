@@ -1,30 +1,31 @@
 /* =====================================================================
-   Fee Collection (spec §5): Collect fee (every student, semester-wise) · Pending dues · Invoices · Fee setup
-   Modes in one dropdown: Cash / Cheque / UPI (change 4: "By Expense" is gone; a cash fee can keep an expense part and a
+   Fee Collection (spec §5): Collect fee (every student, semester-wise) · To verify · Pending dues · Invoices · Fee setup
+   Modes come from the institution: Cash / Cheque / UPI (+ Bank transfer) (change 4: "By Expense" is gone; a cash fee can keep an expense part and a
    cash-in-hand part instead). Only tuition fee is collected.
    ===================================================================== */
-const MODES=[['CASH','By Cash'],['CHEQUE','By Cheque'],['UPI','By UPI']];
-const PAY_MODES=['CASH','CHEQUE','UPI'];
+const MODES=[['CASH','By Cash'],['CHEQUE','By Cheque'],['UPI','By UPI'],['BANK','By Bank transfer']];
+const PAY_MODES=['CASH','CHEQUE','UPI']; /* refilled by useInstitution() */
 /* change 9: an extra filter that appears only when Cash is chosen in a filter (Invoices, Transactions, Cash book) */
 const SPLIT_OPTS=[['','Cash: all'],['plain','Cash: all to bank (no split)'],['exp','Cash: with expense now'],['cih','Cash: with cash in hand'],['any','Cash: with expense or cash in hand']];
 const splitOk=(p,v)=>!v||(p.mode==='CASH'&&(v==='plain'?!payExp(p)&&!payCih(p):v==='exp'?payExp(p)>0:v==='cih'?payCih(p)>0:v==='any'?payExp(p)+payCih(p)>0:true));
 /* "Exp ₹5,000 · Cash in hand ₹5,000 · Bank ₹20,000" under a cash amount (office screens only) */
 const splitLine=p=>{if(!payExp(p)&&!payCih(p))return'';const l=[];if(payExp(p))l.push('Expense '+inr(payExp(p)));if(payCih(p)){const left=cihLeft(p);l.push('Cash in hand '+inr(payCih(p))+(p.status==='SUCCESS'&&left!==payCih(p)?` (${inr(left)} left)`:''))}l.push('Bank '+inr(payToBank(p)));return`<small class="muted split-line">${E(l.join(' · '))}</small>`};
-const modeName=m=>({CASH:'Cash',CHEQUE:'Cheque',UPI:'UPI',EXPENSE:'Expense'}[m]||m);
-const MODE_TONE={CASH:'m-cash',CHEQUE:'m-cheque',UPI:'m-upi',EXPENSE:'m-exp'};
+const modeName=m=>({CASH:'Cash',CHEQUE:'Cheque',UPI:'UPI',BANK:'Bank transfer'}[m]||m);
+const MODE_TONE={CASH:'m-cash',CHEQUE:'m-cheque',UPI:'m-upi',BANK:'m-bank'};
+const modeOptions=()=>[['','All modes'],...PAY_MODES.map(m=>[m,modeName(m)])];
 const modePill=m=>`<span class="pill ${MODE_TONE[m]||''}">${E(modeName(m))}</span>`;
 const payPill=st=>st==='SUCCESS'?pill('Success','good'):st==='CANCELLED'?pill('Cancelled','bad'):st==='FAILED'?pill('Failed','bad'):pill('Pending','warn');
-function feeTabs(){const t=[['collect','Collect fee']];if(can('fees.confirm')){const n=rcPending().length;t.push(['confirm','UPI to confirm'+(n?` (${n})`:'')])}t.push(['dues','Pending dues'],['receipts','Invoices']);if(can('fees.setup'))t.push(['setup','Fee setup']);return t}
+function feeTabs(){const t=[['collect','Collect fee']];if(college().verifyFirst){const n=pendingPays().length;t.push(['verify','To verify'+(n?` (${n})`:'')])}t.push(['dues','Pending dues'],['receipts','Invoices']);if(can('fees.setup'))t.push(['setup','Fee setup']);return t}
 function viewFees(){
   const tabs=feeTabs();let t=ui.tab.fees||'collect';if(!tabs.some(x=>x[0]===t))t='collect';ui.tab.fees=t;
   const T=today();const tp=vPayments().filter(p=>p.status==='SUCCESS'&&p.invoiceDate===T);
   return head('Fee Collection',`Today: ${inr(sum(tp,p=>p.amount))} in ${tp.length} invoice${tp.length===1?'':'s'} · ${fmtD(T)}`,'')+tabsBar('fees',tabs,t)+
-   ({collect:feeCollect,confirm:feeConfirm,dues:feeDues,receipts:feeReceipts,setup:feeSetup}[t])();
+   ({collect:feeCollect,verify:feeVerify,dues:feeDues,receipts:feeReceipts,setup:feeSetup}[t])();
 }
 
 /* ---------- 1. collect fee: every student, semester by semester ----------
    One row per student (cards on a phone). "Collect" opens a panel: pick the semester, pick the mode
-   from a dropdown (Cash / Cheque / UPI / Expense), pick the batch, save -> invoice. */
+   from a dropdown, pick the batch, save -> invoice (or -> verification). */
 const MODE_OK=k=>PAY_MODES.includes(k)&&can('fees.collect');
 function colFilter(){return ui.f['fees.collect']=Object.assign({q:'',course:'',sem:'',batch:'',ref:'',st:'',sort:'name',dir:1,page:0},ui.f['fees.collect']||{})}
 function colRows(){const f=colFilter();const q=f.q.trim().toLowerCase();
@@ -59,6 +60,7 @@ function openCollect(sid,sem){
   const s=stu(sid);if(!s)throw new Error('Student not found');guardStudent(sid);if(s.status!=='ACTIVE')throw new Error('This student is not active');
   const sm=feeSum(s);if(!sem){const fs=sm.sems.find(x=>x.started&&x.due>0)||sm.sems.find(x=>x.due>0);sem=fs?fs.sem:0}
   const prev=ui.col&&ui.col.mode;ui.col={sid,sem,mode:prev&&MODE_OK(prev)?prev:(MODES.map(m=>m[0]).find(MODE_OK)||'CASH')};
+  ui.evidence=null;
   ui.split={sid,exp:false,cih:false,cihAmt:''};ui.exp={sid,ctx:'split',rows:[{amount:'',reason:'',doc:null}]};
   drawer(`<button class="btn x" data-act="close">Close</button><h2>Collect fee</h2><div id="colBox" style="margin-top:12px">${collectBox()}</div>`,true,'Collect fee');
 }
@@ -72,16 +74,19 @@ const reCol=()=>{const b=$('#colBox');if(b)b.innerHTML=collectBox()};
 function batchField(s){const b=defaultBatch(s);const opts=batchOptions(s.course);if(b&&!opts.includes(b))opts.push(b);
   return`<div class="field"><label class="label" for="f_batch">Batch *</label><select id="f_batch" name="batch" required><option value="">Choose batch</option>${opts.map(o=>`<option ${o===b?'selected':''}>${E(o)}</option>`).join('')}</select></div>`}
 function collectForm(s,m,mode){
-  const T=today();const amt=F('amount','Tuition fee amount (₹)',{val:m.due/100,req:true,attrs:`inputmode="decimal" max="${m.due/100}" data-live="colAmt"`})+batchField(s)+(mode==='UPI'?'':rcField(s.course));
-  if(mode==='CASH')return`<form data-form="collect" data-mode="CASH" class="form">${amt}${F('invoiceDate','Invoice date',{type:'date',val:T,req:true,attrs:`max="${T}"`})}${F('note','Remarks (optional)',{span:1,attrs:'maxlength="200" placeholder="Any note about this payment"'})}
-   <p class="note span">Invoice date = the date you enter here (default today). The invoice uses this date. You can change it later in Invoices.</p>
-   ${can('expenses.manage')?`<div class="span" id="splitWrap">${splitBox()}</div>`:''}
-   <div class="actions span"><button class="btn primary big">Save cash payment · issue invoice</button></div></form>`;
-  if(mode==='CHEQUE')return`<form data-form="collect" data-mode="CHEQUE" class="form">${amt}${F('chequeNo','Cheque no.',{req:true,attrs:'inputmode="numeric" maxlength="10"'})}${F('bank','Bank',{req:true,attrs:'maxlength="60" list="banks"'})}<datalist id="banks"><option>State Bank of India</option><option>Bank of Baroda</option><option>Mehsana Urban Co-op Bank</option><option>HDFC Bank</option><option>ICICI Bank</option></datalist>
-   ${F('chequeDate','Cheque date',{type:'date',val:T,req:true})}${F('invoiceDate','Invoice date',{type:'date',val:T,req:true,attrs:`max="${T}"`})}${F('note','Remarks (optional)',{span:1,attrs:'maxlength="200" placeholder="Any note about this payment"'})}<div class="actions span"><button class="btn primary big">Save cheque payment · issue invoice</button></div></form>`;
-  if(mode==='UPI'){const pv=upiInvoiceDate(Date.now());return`<form data-form="upiPay" class="form">${amt}${F('note','Remarks (optional)',{span:1,attrs:'maxlength="200" placeholder="Any note about this payment"'})}<div class="field"><span class="label">Invoice date</span><div class="ro">${fmtD(pv)} <small class="muted">(payment date + 1 day, set automatically)</small></div></div>
-   <p class="note span">A UPI order is created with ${E(db.settings.upi.provider)} (${E(db.settings.upi.mode)}). The student scans the QR with Google Pay or any UPI app. The payment becomes Success only when the gateway's verified webhook arrives — never from this screen.</p>
-   <div class="actions span"><button class="btn primary big">Create UPI request · show QR</button></div></form>`}
+  if(college().verifyFirst)return evidenceForm(s,m,mode);
+  const T=today();
+  const start=F('amount','Tuition fee amount (₹)',{val:m.due/100,req:true,attrs:`inputmode="decimal" max="${m.due/100}" data-live="colAmt"`})+batchField(s)+rcField(s.course);
+  const remarks=F('note','Remarks (optional)',{span:1,attrs:'maxlength="200" placeholder="Any note about this payment"'});
+  const date=(name,label)=>F(name,label,{type:'date',val:T,req:true,attrs:`max="${T}"`});
+  const end=label=>`<div class="actions span"><button class="btn primary big">${label}</button></div></form>`;
+  if(mode==='CASH')return`<form data-form="collect" data-mode="CASH" class="form">${start}${date('invoiceDate','Invoice date')}${remarks}
+   <p class="note span">Invoice date = the date you enter here (default today). You can change it later in Invoices.</p>
+   ${college().cashBook&&can('expenses.manage')?`<div class="span" id="splitWrap">${splitBox()}</div>`:''}${end('Save cash payment · issue invoice')}`;
+  if(mode==='CHEQUE')return`<form data-form="collect" data-mode="CHEQUE" class="form">${start}${F('chequeNo','Cheque no.',{req:true,attrs:'inputmode="numeric" maxlength="10"'})}${F('bank','Bank',{req:true,attrs:'maxlength="60" list="banks"'})}<datalist id="banks"><option>State Bank of India</option><option>Bank of Baroda</option><option>Mehsana Urban Co-op Bank</option><option>HDFC Bank</option><option>ICICI Bank</option></datalist>
+   ${F('chequeDate','Cheque date',{type:'date',val:T,req:true})}${date('invoiceDate','Invoice date')}${remarks}${end('Save cheque payment · issue invoice')}`;
+  if(mode==='UPI')return`<form data-form="collect" data-mode="UPI" class="form">${start}${F('upiRef','UPI transaction ID (UTR)',{req:true,attrs:'maxlength="30" autocomplete="off"'})}${date('paidOn','Paid on')}${remarks}
+   <p class="note span">Invoice date is set automatically: payment date + 1 day.</p>${end('Save UPI payment · issue invoice')}`;
   return'';
 }
 /* change 4: under By Cash, two optional parts that do not go to the bank.
@@ -129,147 +134,44 @@ function docOpen(doc){if(!doc)return;const bin=atob(doc.data.split(',')[1]);cons
   if(doc.type==='application/pdf'){window.open(url,'_blank','noopener');setTimeout(()=>URL.revokeObjectURL(url),60000);return}
   dialog(`<h3>${E(doc.name)}</h3><img src="${url}" alt="${E(doc.name)}" style="max-width:100%;border-radius:8px;border:1px solid var(--line)"><div class="actions" style="justify-content:flex-end;margin-top:10px"><a class="btn" href="${url}" download="${E(doc.name)}">Download</a><button class="btn primary" data-act="closeDialog">Close</button></div>`,'Document')}
 ACT.expView=el=>docOpen(ui.exp.rows[+el.dataset.i].doc);
-ACT.expDocOpen=el=>{const p=db.payments.find(x=>x.id===el.dataset.id);if(!p)return;if(isStudentUser(cur()))throw new Error('Not available');guardStudent(p.studentId);docOpen((p.expenseItems||[])[+el.dataset.i].doc)};
+ACT.expDocOpen=el=>{const p=db.payments.find(x=>x.id===el.dataset.id);if(!p)return;if(false)throw new Error('Not available');guardStudent(p.studentId);docOpen((p.expenseItems||[])[+el.dataset.i].doc)};
 LIVE.colAmt=()=>expTot();
 ACT.colSem=el=>{ui.col.sem=+el.dataset.sem;reCol()};
 CHG.colMode=el=>{if(!MODE_OK(el.value))throw new Error('You do not have access to this mode');ui.col.mode=el.value;reCol();const a=$('#f_amount');if(a)a.focus()};
 ACT.collectFor=el=>{if(!can('fees.collect'))throw new Error('You do not have access to collect fees');openCollect(el.dataset.id,+el.dataset.sem||0)};
 function amountOf(d,m){const a=toPaise(d.amount);if(!(a>0))throw new Error('Enter the amount');if(a>m.due)throw new Error(`Amount is more than the semester ${m.sem} due (${inr(m.due)})`);return a}
 FORM.collect=(f,d)=>{
-  const mode=f.dataset.mode;if(!PAY_MODES.includes(mode))throw new Error('Choose Cash, Cheque or UPI');need('fees.collect','collect fees');
+  const mode=f.dataset.mode;if(!PAY_MODES.includes(mode))throw new Error('Choose a payment mode');need('fees.collect','collect fees');
   const c=ui.col;const s=stu(c.sid);if(!s||s.status!=='ACTIVE')throw new Error('Choose an active student');guardStudent(s.id);const m=semSummary(s,c.sem);
   const o={sem:c.sem,mode,amount:amountOf(d,m),batch:cleanBatch(d.batch),invoiceDate:d.invoiceDate,note:capText(d.note,'Remarks',200),rc:d.rc};
   /* change 4: the optional expense / cash-in-hand parts of a cash fee */
-  const sp=mode==='CASH'&&ui.split&&ui.split.sid===s.id?ui.split:null;
+  const sp=college().cashBook&&mode==='CASH'&&ui.split&&ui.split.sid===s.id?ui.split:null;
   if(sp&&(sp.exp||sp.cih)){need('expenses.manage','keep part of a cash fee as expense or cash in hand');
     if(sp.exp){const items=readExpItems(ui.exp&&ui.exp.sid===s.id?ui.exp.rows:[]);if(!items.length)throw new Error('Add the expense details');o.expenseItems=items;o.reason=items.map(x=>x.reason).join('; ').slice(0,300)}
     if(sp.cih){const a=toPaise(sp.cihAmt);if(!(a>0))throw new Error('Enter the cash in hand amount');o.cih=a}
     const kept=sum(o.expenseItems||[],x=>x.amount)+(o.cih||0);if(kept>o.amount)throw new Error(`Expense + cash in hand (${inr(kept)}) is more than the fee received (${inr(o.amount)})`)}
   if(mode==='CHEQUE'){o.chequeNo=String(d.chequeNo||'').trim();if(!/^\d{6}$/.test(o.chequeNo))throw new Error('Cheque no. must be 6 digits');o.bank=capText(d.bank,'Bank',60);if(!o.bank)throw new Error('Enter the bank name');if(!validIso(d.chequeDate))throw new Error('Enter the cheque date');o.chequeDate=d.chequeDate;
     if(db.payments.some(p=>p.status==='SUCCESS'&&p.mode==='CHEQUE'&&p.chequeNo===o.chequeNo&&p.bank.toLowerCase()===o.bank.toLowerCase()))throw new Error('This cheque no. of this bank is already entered')}
-  if(o.invoiceDate>addDays(today(),0))throw new Error('Invoice date cannot be in the future');
+  if(mode==='UPI'){
+    o.upiRef=cleanUtr(d.upiRef);
+    if(!validIso(d.paidOn)||d.paidOn>today())throw new Error('Choose the date it was paid (not in the future)');
+    o.paidAt=Date.parse(d.paidOn+'T12:00:00+05:30');
+  }else if(o.invoiceDate>today())throw new Error('Invoice date cannot be in the future');
   const p=recordPayment(s,o);
   if(!save()){db.payments.splice(db.payments.indexOf(p),1);if(db.audit[0]&&db.audit[0].entityId===p.rc)db.audit.shift();save();throw new Error('Not enough browser storage for these documents. Use smaller photos or fewer documents.')}
   afterPayment(p);save();
   ui.exp=null;ui.split=null;closeLayer();renderPage();showReceipt(p,true);
 };
-/* everything that happens after a successful payment (spec §5.2): invoice no + PDF, email, notification to the student, live update for staff */
+/* after a payment: email the invoice to the student (when there is an address) and tell the staff */
 function afterPayment(p){
   const s=stu(p.studentId);
-  /* change 14: a UPI payment has no invoice no. yet. The student sees it as paid; staff with "Confirm UPI payments" are asked to check it and add the number */
-  if(p.needsRc){
-    notify('payment',`Payment received · ${inr(p.amount)}`,`Tuition fee · Semester ${p.sem}. Your invoice will be issued as soon as the college office confirms the payment.`,{students:[s.id],portal:'sfees',tone:'good',self:true});
-    notify('confirm',`UPI payment to confirm · ${s.name}`,`${inr(p.amount)} · semester ${p.sem} · UTR ${p.upiRef||'—'}. Check it and add the invoice no.`,{roles:rolesWith('fees.confirm'),staff:'fees',tab:'confirm',tone:'warn',sid:s.id});
-    return}
-  if(db.settings.mail.sendReceipts)queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Fee invoice ${p.rc} - ${db.college.short}`});
-  notify('payment',`Fee received · ${inr(p.amount)}`,`Tuition fee · Semester ${p.sem} · invoice ${p.rc}`,{students:[s.id],portal:'sfees',tone:'good',self:true});
-  notify('payment',`${modeName(p.mode)} payment · ${s.name}`,`${inr(p.amount)} for semester ${p.sem} · ${p.rc}`,{roles:['Super Admin','Principal','Clerk'],staff:'fees',tab:'receipts',tone:'good',sid:s.id});
+  if(db.settings.mail.sendReceipts)queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Fee invoice ${p.rc} - ${college().short}`});
+  notify('payment',`${modeName(p.mode)} payment · ${s.name}`,`${inr(p.amount)} for semester ${p.sem} · ${p.rc}`,{roles:rolesWith('fees.view'),staff:'fees',tab:'receipts',tone:'good',sid:s.id});
 }
 
-/* ---------- UPI: PaymentProvider adapter (spec §5.4) ---------- */
-/* The interface the server implements: createOrder, verifyWebhook, getStatus. Razorpay / Cashfree / PhonePe adapters and a Google Pay stub plug in here.
-   In the demo the "gateway" is simulated in the browser and signs its webhook with a secret the UI code never uses to mark a payment. */
-const PaymentProviders={
-  Razorpay:{name:'Razorpay'},Cashfree:{name:'Cashfree'},PhonePe:{name:'PhonePe PG'},GooglePay:{name:'Google Pay (stub, off until approved)',stub:true}};
-const GW_SECRET=uid('whsec_');
-const sig=(s)=>{let h=2166136261;for(const ch of s+GW_SECRET){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(16)};
-const provider={
-  createOrder(s,sem,amount,by){const o={id:'order_'+Math.random().toString(36).slice(2,12),studentId:s.id,sem,amount,status:'CREATED',createdAt:Date.now(),by,provider:db.settings.upi.provider,vpa:db.settings.upi.vpa};db.upiOrders.unshift(o);if(db.upiOrders.length>200)db.upiOrders.length=200;return o},
-  verifyWebhook(evt){return !!evt&&evt.signature===sig(evt.orderId+'|'+evt.status+'|'+evt.amount+'|'+evt.paidAt)},
-  getStatus(id){const o=db.upiOrders.find(x=>x.id===id);return o?o.status:'UNKNOWN'}};
-/* server side: the only place a UPI payment becomes SUCCESS */
-function handleUpiWebhook(evt){
-  if(!provider.verifyWebhook(evt)){log('Webhook rejected','UPI order',evt&&evt.orderId,null,null,'Bad signature');throw new Error('Webhook signature did not verify. Payment NOT marked.')}
-  const o=db.upiOrders.find(x=>x.id===evt.orderId);if(!o)throw new Error('Unknown order');if(o.status!=='CREATED')return null; /* webhooks may arrive twice: idempotent */
-  if(evt.status==='captured'){const s=stu(o.studentId);const p=recordPayment(s,{sem:o.sem,mode:'UPI',amount:o.amount,batch:o.batch,paidAt:evt.paidAt,upiRef:evt.utr,providerTxnId:evt.txnId});p.by='UPI · '+o.provider;if(o.note)p.note=o.note;if(o.studentNote)p.studentNote=o.studentNote;p.orderId=o.id;o.status='PAID';o.paymentId=p.id;afterPayment(p);return p}
-  o.status='FAILED';o.failedAt=evt.paidAt;const s=stu(o.studentId);
-  log('UPI payment failed','UPI order',o.id,null,{amount:inr(o.amount),student:s.enrol});
-  notify('payfail','UPI payment failed',`${inr(o.amount)} for semester ${o.sem} did not go through. No money was taken.`,{students:[s.id],portal:'sfees',tone:'bad',self:true});
-  notify('payfail',`UPI payment failed · ${s.name}`,`${inr(o.amount)} · semester ${o.sem}`,{sid:s.id,roles:['Super Admin','Principal','Clerk'],staff:'fees',tab:'receipts',tone:'bad'});
-  return null;
-}
-/* ---------- UPI flow (office and student portal) ----------
-   1. An order is created for an exact amount (office: Collect → UPI; student: Fees → Pay with UPI).
-   2. A real QR code is shown. Live mode: upi://pay with the college merchant VPA (dynamic QR from the gateway).
-      Sandbox / demo: the QR opens our demo UPI payment page, so no real money can move by mistake.
-   3. The office can also send the request to the student's portal (notification + "Pay now" there).
-   4. Only the verified gateway webhook marks it paid → invoice, email, notifications; every open screen updates by itself. */
-const UPI_TTL=15*60*1000;
-const orderOf=id=>db.upiOrders.find(x=>x.id===id);
-const orderLive=o=>o&&o.status==='CREATED'&&Date.now()-o.createdAt<UPI_TTL;
-const payPageUrl=o=>`${location.origin}/?pay=${encodeURIComponent(o.id)}`;
-function upiLink(o){const s=stu(o.studentId);return`upi://pay?pa=${encodeURIComponent(o.vpa)}&pn=${encodeURIComponent(db.college.short)}&am=${(o.amount/100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(s.enrol+' Sem '+o.sem+' tuition fee')}&tr=${encodeURIComponent(o.id)}`}
-const qrTarget=o=>db.settings.upi.mode==='Live'?upiLink(o):payPageUrl(o);
-function expireOrders(){let n=0;db.upiOrders.forEach(o=>{if(o.status==='CREATED'&&Date.now()-o.createdAt>=UPI_TTL){o.status='EXPIRED';n++}});return n}
-function upiBox(o){
-  const s=stu(o.studentId);const st=isStudentUser(cur());expireOrders();const p=o.paymentId&&db.payments.find(x=>x.id===o.paymentId);
-  if(o.status==='PAID'&&p)return`<div class="paydone"><div class="tick"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M10 16.5l4 4 8-9"/></svg>Payment received</div>
-    <p style="margin:6px 0 12px"><b>${inr(o.amount)}</b> · ${E(s.name)} · Semester ${o.sem} · ${p.needsRc?(st?'your invoice will be issued after the college office confirms the payment':'<b>add the invoice no.</b> to issue the invoice'):`invoice <b class="mono">${E(p.rc)}</b>`}</p>
-    <div class="actions" style="justify-content:flex-end"><button class="btn" data-act="closeDialog">Close</button>${p.needsRc?(!st&&can('fees.confirm')?`<button class="btn primary" data-act="rcConfirm" data-id="${E(p.id)}">Add invoice no.</button>`:''):`<button class="btn primary" data-act="viewReceipt" data-id="${E(p.id)}">Open invoice</button>`}</div></div>`;
-  if(o.status!=='CREATED')return`<p class="err" style="margin:0 0 10px">${o.status==='FAILED'?'The payment failed. No money was taken.':o.status==='CANCELLED'?'This payment request was cancelled.':'This QR has expired (15 minutes).'}</p><div class="actions" style="justify-content:flex-end"><button class="btn" data-act="closeDialog">Close</button></div>`;
-  const left=Math.max(0,Math.ceil((UPI_TTL-(Date.now()-o.createdAt))/60000));const live=db.settings.upi.mode==='Live';
-  return`<div class="upi-wrap"><div class="qr">${qrSvg(qrTarget(o))}</div>
-   <div class="upi-info"><div class="amt-big">${inr(o.amount)}</div><div>${E(s.name)} · ${E(s.enrol)}</div><small class="muted">Semester ${o.sem} tuition fee · Batch ${E(o.batch||defaultBatch(s))}</small>
-    <div class="waiting"><span class="spin" aria-hidden="true"></span> Waiting for payment… <small class="muted">QR valid ${left} min</small></div>
-    <p class="note" style="margin:6px 0 0">${st?'Scan with Google Pay, PhonePe, Paytm or any UPI app, or tap the button below.':'Show this QR to the student. They scan it with any UPI app and pay. This screen updates by itself.'}
-    ${live?'':'<br><b>Demo mode:</b> the QR opens the demo UPI payment page, so no real money moves.'} Invoice date will be ${fmtD(upiInvoiceDate(Date.now()))} (payment date + 1 day).</p></div></div>
-   <div class="actions" style="margin-top:12px">
-    ${st?`<a class="btn primary big" href="${E(live?upiLink(o):payPageUrl(o))}" ${live?'':'data-act="openPayPage" data-id="'+E(o.id)+'"'}>Pay ${inr(o.amount)} in UPI app</a>`:`<button class="btn primary" data-act="upiSend" data-id="${E(o.id)}" ${o.sentAt?'disabled':''}>${o.sentAt?'Sent to student portal ✓':'Send to student portal'}</button><button class="btn" data-act="upiShare" data-id="${E(o.id)}">Share pay link</button>${live?'':`<button class="btn" data-act="openPayPage" data-id="${E(o.id)}">Open pay page (demo scan)</button>`}`}
-    <button class="btn danger" data-act="upiCancel" data-id="${E(o.id)}">Cancel request</button></div>
-   ${st||live?'':`<details class="panel sim" style="margin-top:12px"><summary><b>Demo gateway</b> <small class="muted">(in the live system the bank calls our server)</small></summary><div class="actions" style="margin-top:8px"><button class="btn" data-act="gwFail" data-id="${E(o.id)}">Webhook: payment failed</button><button class="btn primary" data-act="gwOk" data-id="${E(o.id)}">Webhook: payment captured</button></div></details>`}`;
-}
-let upiOpen='',upiTimer=0;
-function upiDialog(o){upiOpen=o.id;dialog(`<h3>Pay ${inr(o.amount)} with UPI</h3><p class="muted mono" style="margin:0 0 10px;font-size:12px">Order ${E(o.id)}</p><div id="upiBox" data-st="${E(o.status+(o.sentAt?'s':''))}">${upiBox(o)}</div>`,'UPI payment');
-  clearInterval(upiTimer);upiTimer=setInterval(upiRefresh,1500)}
-/* the waiting screen refreshes itself: a payment from another tab / the student's portal / the webhook shows up at once */
-function upiRefresh(){const box=document.getElementById('upiBox');if(!box||!upiOpen){clearInterval(upiTimer);upiOpen='';return}
-  const raw=lsGet(LS_KEY);if(raw){try{const n=JSON.parse(raw);if(n&&n.ver===DB_VER)db=n}catch(e){}}
-  expireOrders();const o=orderOf(upiOpen);if(!o)return;const was=box.dataset.st;const st=o.status+(o.sentAt?'s':'');box.dataset.st=st;
-  if(was!==st)box.innerHTML=upiBox(o);else if(o.status==='CREATED'){const m=box.querySelector('.waiting small');if(m)m.textContent=`QR valid ${Math.max(0,Math.ceil((UPI_TTL-(Date.now()-o.createdAt))/60000))} min`}
-  if(o.status!=='CREATED')clearInterval(upiTimer)}
-FORM.upiPay=(f,d)=>{
-  const u=cur();let s,sem;
-  if(isStudentUser(u)){s=stu(u.studentId);sem=+f.dataset.sem}else{need('fees.collect','collect fees');s=stu(ui.col.sid);sem=ui.col.sem;guardStudent(s&&s.id)}
-  if(!s||s.status!=='ACTIVE')throw new Error('Choose an active student');const m=semSummary(s,sem);const amount=amountOf(d,m);
-  const batch=isStudentUser(u)?(([...db.payments].reverse().find(p=>p.studentId===s.id&&p.batch)||{}).batch||defaultBatch(s)):cleanBatch(d.batch);
-  const o=provider.createOrder(s,sem,amount,u.name);Object.assign(o,{batch,source:isStudentUser(u)?'portal':'office',byRole:u.role});const rm=capText(d.note,'Remarks',200);if(rm){if(isStudentUser(u))o.studentNote=rm;else o.note=rm} /* change 17 */
-  log('UPI order created','UPI order',o.id,null,{student:s.enrol,sem,amount:inr(amount),from:o.source});save();closeLayer();closeDialog();upiDialog(o);
-};
-ACT.upiSend=el=>{need('fees.collect');const o=orderOf(el.dataset.id);if(!orderLive(o))throw new Error('This QR is no longer valid');const s=stu(o.studentId);o.sentAt=Date.now();
-  notify('payment',`Pay ${inr(o.amount)} · Semester ${o.sem}`,`The college office sent you a UPI payment request. Open Fees and tap Pay now.`,{students:[s.id],portal:'sfees',tone:'warn',self:true});
-  queueMail({kind:'payreq',orderId:o.id,studentId:s.id,to:[s.email],subject:`Pay ${rs(o.amount)} tuition fee - ${db.college.short}`});
-  log('UPI request sent to portal','UPI order',o.id,null,{student:s.enrol,amount:inr(o.amount)});save();upiRefresh();toast(`Sent to ${s.name}'s portal`)};
-ACT.upiShare=async el=>{const o=orderOf(el.dataset.id);if(!orderLive(o))throw new Error('This QR is no longer valid');const s=stu(o.studentId);
-  const text=`${db.college.short}: pay ${inr(o.amount)} tuition fee for semester ${o.sem} (${s.name}). Pay here: ${db.settings.upi.mode==='Live'?upiLink(o):payPageUrl(o)}`;
-  if(navigator.share){try{await navigator.share({title:'NPCTE fee payment',text});return}catch(e){if(e&&e.name==='AbortError')return}}
-  window.open(`https://wa.me/${s.phone?'91'+s.phone:''}?text=${encodeURIComponent(text)}`,'_blank','noopener')};
-ACT.upiCancel=el=>{const o=orderOf(el.dataset.id);if(!o||o.status!=='CREATED')return closeDialog();const u=cur();if(isStudentUser(u))guardStudent(o.studentId);else need('fees.collect');
-  o.status='CANCELLED';log('UPI request cancelled','UPI order',o.id);save();upiRefresh();toast('Payment request cancelled')};
-ACT.openPayPage=(el,e)=>{if(e)e.preventDefault();const o=orderOf(el.dataset.id);if(!o)return;
-  if(isStudentUser(cur())){location.href=payPageUrl(o);return}window.open(payPageUrl(o),'_blank','noopener')};
-function gwEvent(id,status){const o=orderOf(id);if(!o)throw new Error('Order not found');const paidAt=Date.now();const evt={orderId:o.id,status,amount:o.amount,paidAt,utr:'UTR'+Math.floor(Math.random()*9e11+1e11),txnId:'pay_'+Math.random().toString(36).slice(2,14)};evt.signature=sig(evt.orderId+'|'+evt.status+'|'+evt.amount+'|'+evt.paidAt);return evt}
-ACT.gwOk=el=>{const p=handleUpiWebhook(gwEvent(el.dataset.id,'captured'));save();renderPage();upiRefresh();toast(p?'UPI payment captured · '+p.rc:'This order was already handled')};
-ACT.gwFail=el=>{handleUpiWebhook(gwEvent(el.dataset.id,'failed'));save();renderPage();upiRefresh();toast('Payment failed. No money was taken.',true)};
-
-/* ---------- demo UPI payment page (what a UPI app shows after scanning). Opened from the QR: /?pay=<order id> ---------- */
-function renderPayPage(id){
-  const root=$('#root');const o=orderOf(id);expireOrders();const s=o&&stu(o.studentId);
-  const shell=b=>`<main class="paypage"><div class="pp-card"><div class="pp-h"><div class="seal" aria-hidden="true">₹</div><div><b>UPI payment</b><small>Demo UPI app · sandbox</small></div></div>${b}</div></main>`;
-  if(!o){root.innerHTML=shell(`<p>This payment request is not on this device.</p><p class="note">The demo keeps its data in one browser. Open the QR on the same device as the office screen, or ask the office to use “Webhook: payment captured”. In the live system any phone can pay.</p><a class="btn primary" href="/">Open NPCTE</a>`);return}
-  if(o.status==='PAID'){const p=db.payments.find(x=>x.id===o.paymentId);root.innerHTML=shell(`<div class="paydone"><div class="tick"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M10 16.5l4 4 8-9"/></svg>Paid ${inr(o.amount)}</div><p>To ${E(db.college.short)} · ${E(s.name)} · Semester ${o.sem}</p>${p?`<p class="mono">UTR ${E(p.upiRef)} · ${p.needsRc?'Invoice: issued after the college office confirms':'Invoice '+E(p.rc)}</p>`:''}<a class="btn primary big" href="/">Done</a></div>`);return}
-  if(o.status!=='CREATED'){root.innerHTML=shell(`<p class="err">${o.status==='EXPIRED'?'This QR has expired.':o.status==='CANCELLED'?'This request was cancelled.':'This payment failed.'}</p><a class="btn" href="/">Back</a>`);return}
-  root.innerHTML=shell(`<div class="pp-amt">${inr(o.amount)}</div><div class="rline"><span>Pay to</span><b>${E(db.college.name)}</b></div><div class="rline"><span>UPI ID</span><span class="mono">${E(o.vpa)}</span></div>
-   <div class="rline"><span>For</span><span>${E(s.name)} · Sem ${o.sem} tuition fee</span></div><div class="rline"><span>Order</span><span class="mono" style="font-size:12px">${E(o.id)}</span></div>
-   <div class="actions" style="margin-top:16px"><button class="btn big" data-act="ppDecline" data-id="${E(o.id)}">Decline</button><button class="btn primary big" data-act="ppPay" data-id="${E(o.id)}">Pay ${inr(o.amount)}</button></div>
-   <p class="note">Demo: no real money moves. Tapping Pay sends the signed gateway webhook; the office screen and the student portal update at once.</p>`);
-}
-ACT.ppPay=el=>{const p=handleUpiWebhook(gwEvent(el.dataset.id,'captured'));save();ev('Form','UPI paid on pay page',el.dataset.id);renderPayPage(el.dataset.id);if(p)toast('Payment successful · '+p.rc)};
-ACT.ppDecline=el=>{handleUpiWebhook(gwEvent(el.dataset.id,'failed'));save();renderPayPage(el.dataset.id)};
-
-/* ---------- invoice view ----------
-   change 28: there is no separate HTML invoice any more. The screen and Print show the PDF page itself: the same drawing code
-   (receiptPdf) painted on a canvas by p4a_pdf.js, so what is seen, printed and downloaded is one and the same design. */
-const invoiceCanvas=(p,scale)=>pdfCanvas(g=>receiptPdf(p,isStudentUser(cur()),g),scale);
+/* ---------- the invoice on screen ----------
+   The invoice is the PDF page itself (receiptPdf) painted on a canvas by p4a_pdf.js, so what is seen, printed and downloaded is one and the same design. */
+const invoiceCanvas=(p,scale)=>pdfCanvas(g=>receiptPdf(p,false,g),scale);
 /* the drawer shows the page as soon as its images are loaded */
 function invoicePageShow(p){const box=$('#invPage');if(!box)return;
   invoiceCanvas(p,Math.min(3,2*(window.devicePixelRatio||1))).then(c=>{if(!box.isConnected)return;c.setAttribute('role','img');c.setAttribute('aria-label',`Fee invoice ${p.rc} (PDF page)`);box.innerHTML='';box.appendChild(c);
@@ -278,29 +180,25 @@ function invoicePageShow(p){const box=$('#invPage');if(!box)return;
     box.addEventListener('click',z);box.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();z()}})})
    .catch(e=>{box.innerHTML=`<div class="inv-wait">Could not show the invoice here. Use Download PDF.</div>`})}
 function showReceipt(p,fresh){
-  if(p.needsRc){const s=stu(p.studentId);const st=isStudentUser(cur());
-    drawer(`<button class="btn x" data-act="close">Close</button><h2>Payment received</h2><div class="panel rc-wait" style="margin-top:14px"><p style="margin:0 0 8px"><b>${inr(p.amount)}</b> · ${E(s.name)} · Semester ${p.sem} · Batch ${E(batchOf(p))}</p>
-     <div class="rline"><span>Paid by</span><b>UPI · UTR ${E(p.upiRef||'—')}</b></div><div class="rline"><span>Paid on</span><b>${fmtT(p.paidAt||p.entryAt)}</b></div><div class="rline"><span>Invoice date</span><b>${fmtD(p.invoiceDate)}</b></div>
-     <p class="note" style="margin:10px 0 0">${st?'Your payment is counted. The invoice will be issued as soon as the college office confirms it.':'The money is received (verified by the bank). Check it and add the invoice no. from the invoice book; then the invoice is issued and emailed.'}</p></div>
-     ${!st&&can('fees.confirm')&&p.status==='SUCCESS'?`<div class="actions" style="margin-top:14px"><button class="btn primary" data-act="rcConfirm" data-id="${E(p.id)}">Add invoice no.</button></div>`:''}`,false,'Payment received');return}
-  const bills=!isStudentUser(cur())?(p.expenseItems||[]).map((x,i)=>x.doc?`<button class="btn sm" data-act="expDocOpen" data-id="${E(p.id)}" data-i="${i}">📎 Bill: ${E(x.reason.slice(0,40))}</button>`:'').join(''):'';
+  if(!p.rc){reviewPayment(p);return} /* waiting or rejected entries have no invoice */
+  const bills=(p.expenseItems||[]).map((x,i)=>x.doc?`<button class="btn sm" data-act="expDocOpen" data-id="${E(p.id)}" data-i="${i}">📎 Bill: ${E(x.reason.slice(0,40))}</button>`:'').join('');
   drawer(`<button class="btn x" data-act="close">Close</button><h2>${fresh?'Invoice issued':'Invoice'}</h2><div class="inv-page" id="invPage" style="margin-top:14px"><div class="inv-wait">Preparing the invoice…</div></div>${bills?`<div class="actions inv-bills">${bills}</div>`:''}
-   <div class="actions" style="margin-top:14px"><button class="btn primary" data-act="dlPdf" data-id="${E(p.id)}">Download PDF</button><button class="btn" data-act="printReceipt" data-id="${E(p.id)}">Print</button>${isStudentUser(cur())?'':`<button class="btn" data-act="emailReceipt" data-id="${E(p.id)}">Email again</button>`}
-   ${!isStudentUser(cur())&&p.status==='SUCCESS'&&can('fees.cancel')?`<button class="btn danger" data-act="cancelAsk" data-id="${E(p.id)}">Cancel invoice</button>`:''}</div>${mailLine(p)}`,false,'Invoice '+p.rc);invoicePageShow(p);
+   <div class="actions" style="margin-top:14px"><button class="btn primary" data-act="dlPdf" data-id="${E(p.id)}">Download PDF</button><button class="btn" data-act="printReceipt" data-id="${E(p.id)}">Print</button>${can('fees.collect')?`<button class="btn" data-act="emailReceipt" data-id="${E(p.id)}">Email again</button>`:''}
+   ${p.evidence?`<button class="btn" data-act="reviewPay" data-id="${E(p.id)}">View evidence</button>`:''}
+   ${p.status==='SUCCESS'&&can('fees.cancel')?`<button class="btn danger" data-act="cancelAsk" data-id="${E(p.id)}">Cancel invoice</button>`:''}</div>${mailLine(p)}`,false,'Invoice '+p.rc);invoicePageShow(p);
 }
-ACT.viewReceipt=el=>{const p=db.payments.find(x=>x.id===el.dataset.id);if(!p)throw new Error('Invoice not found');guardStudent(p.studentId);if(!isStudentUser(cur()))need('fees.view');showReceipt(p)};
+ACT.viewReceipt=el=>{need('fees.view');const p=payRecord(el.dataset.id);showReceipt(p)};
 /* Print = the PDF page as a picture at print quality (about 220 dpi), nothing else on the sheet */
-ACT.printReceipt=el=>{const p=db.payments.find(x=>x.id===el.dataset.id);guardStudent(p.studentId);if(p.needsRc)throw new Error('The invoice is not issued yet: the office must add the invoice no.');
+ACT.printReceipt=el=>{const p=payRecord(el.dataset.id);if(!p.rc)throw new Error('This payment has no invoice yet');
   invoiceCanvas(p,3).then(c=>{const w=$('#printArea')||document.body.appendChild(Object.assign(document.createElement('div'),{id:'printArea'}));w.innerHTML='';const im=new Image();im.className='inv-print';im.alt='Fee invoice '+p.rc;
     im.onload=()=>{document.body.classList.add('printing');setTimeout(()=>{window.print();document.body.classList.remove('printing')},50)};im.src=c.toDataURL('image/png');w.appendChild(im)}).catch(e=>toast('Could not print: '+e.message,true))};
 ACT.cancelAsk=el=>{need('fees.cancel','cancel invoices');const p=db.payments.find(x=>x.id===el.dataset.id);
-  dialog(`<h3>Cancel ${p.rc?'invoice '+E(p.rc):'this UPI payment'}?</h3><p class="muted" style="margin:0 0 10px">${inr(p.amount)} from ${E(stu(p.studentId).name)}. The invoice stays in the records marked CANCELLED and the semester due goes back up. This cannot be undone.</p>
+  dialog(`<h3>Cancel invoice ${E(p.rc)}?</h3><p class="muted" style="margin:0 0 10px">${inr(p.amount)} from ${E(stu(p.studentId).name)}. The invoice stays in the records marked CANCELLED and the semester due goes back up. This cannot be undone.</p>
    <form data-form="cancelReceipt" data-id="${E(p.id)}" class="grid" style="gap:10px">${F('reason','Reason (required)',{type:'textarea',req:true,rows:2,attrs:'maxlength="200" minlength="4"'})}
    <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-act="closeDialog">Keep invoice</button><button class="btn danger">Cancel invoice</button></div></form>`,'Cancel invoice');$('#f_reason').focus()};
-FORM.cancelReceipt=(f,d)=>{const p=db.payments.find(x=>x.id===f.dataset.id);cancelPayment(p,d.reason);const s=stu(p.studentId);
-  if(p.rc)queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Invoice ${p.rc} cancelled - ${db.college.short}`}); /* a UPI payment without an invoice no. has no invoice to send */
-  notify('cancel',p.rc?`Invoice ${p.rc} cancelled`:'UPI payment cancelled',`${inr(p.amount)} · ${p.cancelReason}`,{students:[s.id],portal:'sfees',tone:'bad',self:true});
-  notify('cancel',`Invoice cancelled · ${s.name}`,`${rcShow(p)} · ${inr(p.amount)} · ${p.cancelReason}`,{sid:s.id,roles:['Super Admin','Principal','Clerk'],staff:'fees',tab:'receipts',tone:'bad'});
+FORM.cancelReceipt=(f,d)=>{const p=payRecord(f.dataset.id);cancelPayment(p,d.reason);const s=stu(p.studentId);
+  queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Invoice ${p.rc} cancelled - ${college().short}`});
+  notify('cancel',`Invoice cancelled · ${s.name}`,`${rcShow(p)} · ${inr(p.amount)} · ${p.cancelReason}`,{sid:s.id,roles:rolesWith('fees.view'),staff:'fees',tab:'receipts',tone:'bad'});
   save();closeDialog();closeLayer();renderPage();toast('Invoice cancelled')};
 
 /* an inline date editor for Cash / Cheque rows; UPI, cancelled rows and cash whose cash in hand is already used show plain text */
@@ -310,7 +208,7 @@ CHG.invDate=el=>{const kind=el.dataset.kind;const rec=db.payments.find(x=>x.id==
   if(!rec)throw new Error('Not found');const v=el.value;if(!validIso(v)){el.value=rec.invoiceDate;throw new Error('Choose a valid invoice date')}if(v>today())throw new Error('Invoice date cannot be in the future');
   const ch=editInvoiceDate(kind,rec,v);if(!ch)return;
   if(kind==='p'){const s=stu(rec.studentId);notify('datechange',`Invoice date changed · ${rec.rc}`,`${fmtD(rec.dateEdits.at(-1).from)} → ${fmtD(v)}. Your invoice was updated.`,{students:[s.id],portal:'sfees',self:true});
-    notify('datechange',`Invoice date changed · ${rec.rc}`,`${s.name}: ${fmtD(rec.dateEdits.at(-1).from)} → ${fmtD(v)}`,{sid:s.id,roles:['Super Admin','Principal'],staff:'audit',tab:'activity'})}
+    notify('datechange',`Invoice date changed · ${rec.rc}`,`${s.name}: ${fmtD(rec.dateEdits.at(-1).from)} → ${fmtD(v)}`,{sid:s.id,roles:['Super Admin','Trust Admin','Principal'],staff:'audit',tab:'activity'})}
   save();toast(`Invoice date saved: ${fmtD(v)}${kind==='p'?' · invoice regenerated':''}`);renderPage()};
 /* ---------- 3. pending dues ---------- */
 function duesFilter(){return ui.f['fees.dues']=Object.assign({q:'',course:'',batch:'',sem:'',cat:'',fund:'',ref:'',over:'',sort:'due',dir:-1,page:0},ui.f['fees.dues']||{})}
@@ -321,30 +219,37 @@ function feeDues(){
   const f=duesFilter();const sc='fees.dues';const l=duesFiltered();const pg=pageRows(f,l);ui.dueSel=ui.dueSel||new Set();
   return`<div class="panel"><h2>Pending dues ${pill(inr(sum(l,x=>x.sm.payable))+' · '+l.length+' students','warn')}<button class="btn exp-btn" data-act="expOpen" data-key="fees.dues">Export</button></h2>
    <div class="filters"><input type="search" placeholder="Search" aria-label="Search dues" data-live="sq" data-scope="${sc}" value="${E(f.q)}">${sel(sc,'course','Course',COURSE_OPTS())}${sel(sc,'batch','Batch',stuBatchOpts())}${sel(sc,'sem','Semester',SEM_OPTS_())}${sel(sc,'cat','Category',CAT_OPTS)}${sel(sc,'fund','Funding type',FUND_OPTS)}${sel(sc,'ref','Admission reference',REF_OPTS())}${sel(sc,'over','Overdue',[['','Due + overdue'],['1','Only overdue']])}</div>
-   ${can('notices.post')?`<div class="actions" style="margin-bottom:10px"><button class="btn" data-act="remindSel" ${ui.dueSel.size?'':'disabled'}>Send reminder to selected (${ui.dueSel.size})</button><button class="btn primary" data-act="remindAll" ${l.length?'':'disabled'}>Send reminder to all ${l.length} shown</button></div>`:''}
-   <div class="tablewrap"><table><thead><tr>${can('notices.post')?`<th><input type="checkbox" aria-label="Select all shown" data-change="dueAll" ${pg.length&&pg.every(x=>ui.dueSel.has(x.s.id))?'checked':''}></th>`:''}${sortTh(sc,'name','Student')}${sortTh(sc,'course','Course · Sem')}${sortTh(sc,'batch','Batch')}<th>Category</th><th>Funding</th><th>Semesters due</th>${sortTh(sc,'due','Due now',1)}<th></th></tr></thead><tbody>
-   ${pg.map(({s,sm})=>`<tr>${can('notices.post')?`<td><input type="checkbox" aria-label="Select ${E(s.name)}" data-change="dueSel" data-id="${E(s.id)}" ${ui.dueSel.has(s.id)?'checked':''}></td>`:''}<td><button class="lnk" data-act="openStudent" data-id="${E(s.id)}"><b>${E(s.name)}</b></button><small class="muted" style="display:block">${E(s.enrol)} · ${E(s.phone)}</small></td><td>${E(classLabel(s))}</td><td class="mono">${E(defaultBatch(s))}</td><td>${E(s.category)}</td><td>${E(fundLabel(s.funding))}</td>
+   ${can('reminders.send')?`<div class="actions" style="margin-bottom:10px"><button class="btn" data-act="remindSel" ${ui.dueSel.size?'':'disabled'}>Send reminder to selected (${ui.dueSel.size})</button><button class="btn primary" data-act="remindAll" ${l.length?'':'disabled'}>Send reminder to all ${l.length} shown</button></div>`:''}
+   <div class="tablewrap"><table><thead><tr>${can('reminders.send')?`<th><input type="checkbox" aria-label="Select all shown" data-change="dueAll" ${pg.length&&pg.every(x=>ui.dueSel.has(x.s.id))?'checked':''}></th>`:''}${sortTh(sc,'name','Student')}${sortTh(sc,'course','Course · Sem')}${sortTh(sc,'batch','Batch')}<th>Category</th><th>Funding</th><th>Semesters due</th>${sortTh(sc,'due','Due now',1)}<th></th></tr></thead><tbody>
+   ${pg.map(({s,sm})=>`<tr>${can('reminders.send')?`<td><input type="checkbox" aria-label="Select ${E(s.name)}" data-change="dueSel" data-id="${E(s.id)}" ${ui.dueSel.has(s.id)?'checked':''}></td>`:''}<td><button class="lnk" data-act="openStudent" data-id="${E(s.id)}"><b>${E(s.name)}</b></button><small class="muted" style="display:block">${E(s.enrol)} · ${E(s.phone)}</small></td><td>${E(classLabel(s))}</td><td class="mono">${E(defaultBatch(s))}</td><td>${E(s.category)}</td><td>${E(fundLabel(s.funding))}</td>
      <td class="wrap">${sm.sems.filter(x=>x.started&&x.due>0).map(x=>pill(`S${x.sem} ${inr(x.due)}`,x.overdue?'bad':'warn')).join(' ')}</td><td class="num amt"><b>${inr(sm.payable)}</b></td>
-     <td><div class="actions nowrap">${can('fees.collect')?`<button class="btn sm primary" data-act="collectFor" data-id="${E(s.id)}">Collect</button>`:''}${can('notices.post')?`<button class="btn sm" data-act="remindOne" data-id="${E(s.id)}">Remind</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="9" class="empty">No pending dues for these filters. 🎉</td></tr>'}</tbody></table></div>${pager(sc,l.length)}
-   <p class="note">Automatic alerts go to each student ${db.settings.reminderDays} days before a due date and again when it is overdue (change in Fee setup).</p></div>`;
+     <td><div class="actions nowrap">${can('fees.collect')?`<button class="btn sm primary" data-act="collectFor" data-id="${E(s.id)}">Collect</button>`:''}${can('reminders.send')?`<button class="btn sm" data-act="remindOne" data-id="${E(s.id)}">Remind</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="9" class="empty">No pending dues for these filters. 🎉</td></tr>'}</tbody></table></div>${pager(sc,l.length)}
+   <p class="note">Reminders are sent to the student's email address, when there is one.</p></div>`;
 }
 CHG.dueSel=el=>{el.checked?ui.dueSel.add(el.dataset.id):ui.dueSel.delete(el.dataset.id);renderPage()};
 CHG.dueAll=el=>{const f=duesFilter();pageRows(f,duesFiltered()).forEach(x=>el.checked?ui.dueSel.add(x.s.id):ui.dueSel.delete(x.s.id));renderPage()};
 function remindDialog(ids){
-  need('notices.post','send reminders');if(!ids.length)throw new Error('Select at least one student');const one=ids.length===1&&stu(ids[0]);const sm=one&&feeSum(one);
+  need('reminders.send','send reminders');if(!ids.length)throw new Error('Select at least one student');const one=ids.length===1&&stu(ids[0]);const sm=one&&feeSum(one);
   const firstDue=one&&sm.sems.find(x=>x.started&&x.due>0);
-  const msg=one?`Dear ${one.name}, Semester ${firstDue?firstDue.sem:''} fee ${inr(firstDue?firstDue.due:sm.payable)} is pending${firstDue&&firstDue.dueDate?` (due ${fmtD(firstDue.dueDate)})`:''}. Please pay at the accounts office or with UPI from the student portal. – ${db.college.short}`:`Dear student, your semester fee is pending. Please check the Fees page in the student portal and pay at the office or with UPI. – ${db.college.short}`;
-  drawer(`<button class="btn x" data-act="close">Close</button><h2>Send fee reminder</h2><p class="muted">${one?E(one.name)+' · '+inr(sm.payable)+' due':ids.length+' students'} · goes to their Notice Board with a live notification and phone popup.</p>
+  const msg=one?`Dear ${one.name}, Semester ${firstDue?firstDue.sem:''} fee ${inr(firstDue?firstDue.due:sm.payable)} is pending${firstDue&&firstDue.dueDate?` (due ${fmtD(firstDue.dueDate)})`:''}. Please pay at the accounts office. – ${college().short}`:`Dear student, your semester fee is pending. Please pay at the accounts office. – ${college().short}`;
+  drawer(`<button class="btn x" data-act="close">Close</button><h2>Send fee reminder</h2><p class="muted">${one?E(one.name)+' · '+inr(sm.payable)+' due':ids.length+' students'} · sent to the student's email address.</p>
    <form data-form="sendRemind" class="grid" style="gap:12px;margin-top:12px" data-ids="${E(ids.join(','))}">${F('title','Title',{val:one?'Fee pending – Semester '+(firstDue?firstDue.sem:''):'Fee reminder',req:true,attrs:'maxlength="80"'})}${F('body','Message',{type:'textarea',val:msg,req:true,rows:5,attrs:'maxlength="600"'})}
-   <div class="actions"><button class="btn primary big">Send to ${ids.length} student${ids.length>1?'s':''}</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`,false,'Send fee reminder');
+   <div class="actions"><button class="btn primary big">Send to ${ids.length} student${ids.length>1?'s':''}</button>${one&&one.email?`<a class="btn" href="${E(mailtoLink(one,'Fee reminder',msg))}">Open in email app</a>`:''}<button type="button" class="btn" data-act="close">Cancel</button></div></form>`,false,'Send fee reminder');
 }
 ACT.remindOne=el=>remindDialog([el.dataset.id]);
 ACT.remindSel=()=>remindDialog([...ui.dueSel]);
 ACT.remindAll=()=>remindDialog(duesFiltered().map(x=>x.s.id));
-FORM.sendRemind=(f,d)=>{need('notices.post');const ids=f.dataset.ids.split(',').filter(id=>stu(id));
-  const n={id:uid('n'),title:capText(d.title,'Title'),body:capText(d.body,'Message',600),audience:{type:'students',ids},isFeeAlert:true,isPublic:false,publishAt:Date.now(),createdBy:cur().name,attachment:null};
-  db.notices.unshift(n);publishNotice(n,'reminder');
-  ids.forEach(id=>{const s=stu(id);queueMail({kind:'reminder',studentId:id,to:[s.email],subject:`${n.title} - ${db.college.short}`,title:n.title,body:n.body})});log('Fee reminder sent','Notice',n.id,null,{to:ids.length+' students',title:n.title});ui.dueSel=new Set();save();closeLayer();renderPage();toast(`Reminder sent to ${ids.length} student${ids.length>1?'s':''}`)};
+FORM.sendRemind=(f,d)=>{
+  need('reminders.send','send reminders');
+  const ids=f.dataset.ids.split(',').filter(id=>stu(id)&&mayStudent(id));
+  if(!ids.length)throw new Error('No student selected');
+  const r={id:uid('rm'),at:Date.now(),by:cur().name,ids,title:capText(d.title,'Title'),body:capText(d.body,'Message',600)};
+  db.reminders.unshift(r);
+  const sent=ids.map(id=>queueMail({kind:'reminder',studentId:id,to:[stu(id).email],subject:`${r.title} - ${college().short}`,title:r.title,body:r.body})).filter(m=>m.status!=='Skipped').length;
+  log('Fee reminder sent','Reminder',r.id,null,{to:ids.length+' students',title:r.title});
+  ui.dueSel=new Set();save();closeLayer();renderPage();
+  toast(sent===ids.length?`Reminder sent to ${sent} student${sent>1?'s':''}`:`Sent to ${sent}; ${ids.length-sent} have no email address`);
+};
 
 /* ---------- 4. invoices ---------- */
 function rcFilter(){return ui.f['fees.receipts']=Object.assign({q:'',mode:'',split:'',status:'',batch:'',ref:'',from:'',to:'',sort:'entry',dir:-1,page:0},ui.f['fees.receipts']||{})}
@@ -354,30 +259,30 @@ function receiptsFiltered(){const f=rcFilter();const q=f.q.toLowerCase();if(f.mo
 function feeReceipts(){
   const f=rcFilter();const sc='fees.receipts';const l=receiptsFiltered();const pg=pageRows(f,l);
   return`<div class="panel"><h2>Invoices ${pill(inr(sum(l.filter(p=>p.status==='SUCCESS'),p=>p.amount))+' successful','good')}<button class="btn exp-btn" data-act="expOpen" data-key="fees.receipts">Export</button></h2>
-   <div class="filters"><input type="search" placeholder="Invoice no, name, batch, cheque no, UTR" aria-label="Search invoices" data-live="sq" data-scope="${sc}" value="${E(f.q)}">${sel(sc,'mode','Mode',[['','All modes'],['CASH','Cash'],['CHEQUE','Cheque'],['UPI','UPI']])}${f.mode==='CASH'?sel(sc,'split','Cash split',SPLIT_OPTS):''}${sel(sc,'status','Status',[['','All status'],['SUCCESS','Success'],['CANCELLED','Cancelled']])}${sel(sc,'batch','Batch',payBatchOpts())}${sel(sc,'ref','Admission reference',REF_OPTS())}
+   <div class="filters"><input type="search" placeholder="Invoice no, name, batch, cheque no, UTR" aria-label="Search invoices" data-live="sq" data-scope="${sc}" value="${E(f.q)}">${sel(sc,'mode','Mode',modeOptions())}${f.mode==='CASH'?sel(sc,'split','Cash split',SPLIT_OPTS):''}${sel(sc,'status','Status',[['','All status'],['SUCCESS','Success'],['PENDING','To verify'],['CANCELLED','Cancelled']])}${sel(sc,'batch','Batch',payBatchOpts())}${sel(sc,'ref','Admission reference',REF_OPTS())}
     <label class="dl">From <input type="date" value="${E(f.from)}" data-change="sf" data-scope="${sc}" data-k="from"></label><label class="dl">To <input type="date" value="${E(f.to)}" data-change="sf" data-scope="${sc}" data-k="to"></label></div>
    <div class="tablewrap"><table><thead><tr>${sortTh(sc,'rc','Invoice')}${sortTh(sc,'date','Invoice date')}${sortTh(sc,'entry','Entered')}${sortTh(sc,'name','Student')}${sortTh(sc,'batch','Batch')}<th>Sem</th><th>Mode</th>${sortTh(sc,'amount','Amount',1)}<th>Status</th><th>Remarks</th><th></th></tr></thead><tbody>
-   ${pg.map(p=>{const s=stu(p.studentId);return`<tr><td class="mono">${p.needsRc?`${pill('Invoice no. pending','warn')}${can('fees.confirm')&&p.status==='SUCCESS'?` <button class="btn sm" data-act="rcConfirm" data-id="${E(p.id)}">Add</button>`:''}`:E(p.rc)}</td><td>${dateCell('p',p,p.invoiceDate)}</td><td><small>${fmtT(p.entryAt)}</small></td><td><button class="lnk" data-act="openStudent" data-id="${E(s.id)}">${E(s.name)}</button></td><td class="mono">${E(batchOf(p))}</td><td>${p.sem}</td><td>${modePill(p.mode)}</td><td class="num amt">${inr(p.amount)}${splitLine(p)}</td><td>${payPill(p.status)}${p.depositId?' '+pill('Deposited'):''}</td><td class="wrap"><small>${E(remarksText(p)||'—')}</small></td>
+   ${pg.map(p=>{const s=stu(p.studentId);return`<tr><td class="mono">${E(rcShow(p))}</td><td>${dateCell('p',p,p.invoiceDate)}</td><td><small>${fmtT(p.entryAt)}</small></td><td><button class="lnk" data-act="openStudent" data-id="${E(s.id)}">${E(s.name)}</button></td><td class="mono">${E(batchOf(p))}</td><td>${p.sem}</td><td>${modePill(p.mode)}</td><td class="num amt">${inr(p.amount)}${splitLine(p)}</td><td>${payPill(p.status)}${p.depositId?' '+pill('Deposited'):''}</td><td class="wrap"><small>${E(remarksText(p)||'—')}</small></td>
     <td><div class="actions nowrap"><button class="btn sm" data-act="viewReceipt" data-id="${E(p.id)}">View</button>${p.status==='SUCCESS'&&can('fees.cancel')?`<button class="btn sm danger" data-act="cancelAsk" data-id="${E(p.id)}">Cancel</button>`:''}</div></td></tr>`}).join('')||'<tr><td colspan="11" class="empty">No invoices for these filters.</td></tr>'}</tbody></table></div>${pager(sc,l.length)}
    <p class="note">Change the invoice date of a Cash or Cheque invoice right in the table: the invoice PDF is regenerated and the change is logged (old → new). UPI dates are fixed. A payment is never deleted; cancel it with a reason.</p></div>`;
 }
 
 /* ---------- 5. fee setup ---------- */
 function feeSetup(){
-  need('fees.setup','fee setup');const st=db.settings,c=db.college;const SEMS=SEMS_ALL();const cs=scopeCourses();const na='<td class="muted">—</td>';
+  need('fees.setup','fee setup');const st=db.settings,c=college();const SEMS=SEMS_ALL();const cs=scopeCourses();const na='<td class="muted">—</td>';
   return`<div class="sgrid">
   <form class="scard" data-form="feeDefaults"><h2>Default tuition fee per semester</h2><p class="note" style="margin:0 0 10px">Only tuition fee is collected. These amounts pre-fill the semesters when a student is added. Existing students keep their own amounts.</p>
    <div class="tablewrap"><table class="matrix"><thead><tr><th>Course</th>${SEMS.map(n=>`<th>Sem ${n} (₹)</th>`).join('')}</tr></thead><tbody>${cs.map(co=>`<tr><td><b>${E(co.name)}</b></td>${SEMS.map(n=>n>co.semesters?na:`<td><input name="${co.id}_${n}" inputmode="decimal" value="${((st.feeDefault[co.id]||[])[n-1]||0)/100}" aria-label="${E(co.name)} semester ${n} tuition fee" class="numin"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
    <h3>Due date per semester <small class="muted">(MM-DD · OPEN: confirm with the college)</small></h3><div class="tablewrap"><table class="matrix"><thead><tr><th>Course</th>${SEMS.map(n=>`<th>Sem ${n}</th>`).join('')}</tr></thead><tbody>${cs.map(co=>`<tr><td><b>${E(co.name)}</b></td>${SEMS.map(n=>n>co.semesters?na:`<td><input name="d_${co.id}_${n}" value="${E((st.dueDates[co.id]||[])[n-1]||'')}" placeholder="MM-DD" pattern="\\d{2}-\\d{2}" aria-label="${E(co.name)} semester ${n} due date" class="numin"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
    <div class="form" style="margin-top:10px">${F('reminderDays','Fee alert: days before due date',{type:'number',val:st.reminderDays,attrs:'min="1" max="60"'})}</div>
    <div class="actions" style="margin-top:12px"><button class="btn primary">Save fees and due dates</button></div></form>
-  <div class="scard"><h2>Invoice numbers</h2><p class="note" style="margin:0 0 10px">The office types the invoice no. from the invoice book on every invoice: 4 or 5 digits, never used before in the same course (B.Ed and M.Ed have their own invoice books). A UPI payment gets its number when a staff member confirms it (Fee Collection → UPI to confirm).</p>
+  <div class="scard"><h2>Invoice numbers</h2><p class="note" style="margin:0 0 10px">${college().verifyFirst?'Invoice numbers are given by the system when a payment is verified. Next: <b class="mono">'+E(college().receiptPrefix+'/'+college().year.slice(2)+'/'+pad(college().nextInvoice,4))+'</b>.':'The office types the invoice no. from the invoice book: 4 or 5 digits, never used before in the same course.'}</p>
    ${cs.map(co=>{const L=lastRc(co.id);return`<div class="rline"><span>${E(co.name)}</span><span>${L?`last <b class="mono">${E(L.last.rc)}</b> · highest <b class="mono">${E(L.hi.rc)}</b>`:'none yet'}</span></div>`}).join('')}</div></div>`;
 }
 FORM.feeDefaults=(f,d)=>{need('fees.setup');const st=db.settings;const before={fees:JSON.stringify(st.feeDefault),due:JSON.stringify(st.dueDates),days:st.reminderDays};
   const nf={...st.feeDefault},nd={...st.dueDates};scopeCourses().forEach(co=>{const SEMS=semsOf(co.id);nf[co.id]=SEMS.map(n=>{const a=toPaise(d[co.id+'_'+n]);if(!(a>=0)||a>100000000)throw new Error(`${co.name} semester ${n}: enter a valid amount`);return a});nd[co.id]=SEMS.map(n=>{const v=String(d[`d_${co.id}_${n}`]||'').trim();if(v&&!(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)))throw new Error(`${co.name} semester ${n} due date: use MM-DD`);return v})});
   const rd=+d.reminderDays;if(!(rd>=1&&rd<=60))throw new Error('Reminder days must be 1 to 60');
-  st.feeDefault=nf;st.dueDates=nd;st.reminderDays=rd;log('Fee setup changed','Settings','fees',before,{fees:JSON.stringify(nf),due:JSON.stringify(nd),days:rd});ntSync();save();renderPage();toast('Fee setup saved')};
+  st.feeDefault=nf;st.dueDates=nd;st.reminderDays=rd;log('Fee setup changed','Settings','fees',before,{fees:JSON.stringify(nf),due:JSON.stringify(nd),days:rd});save();renderPage();toast('Fee setup saved')};
 /* ---------- change 14: the invoice no. field (cash, cheque, UPI confirmation) ----------
    Shows the last number typed in this course's invoice book and warns while typing if the number is already used. */
 function rcNoteHtml(cid){const L=lastRc(cid);if(!L)return'No invoice no. used yet in this course.';const at=istDate(L.last.rcAt||L.last.entryAt);
@@ -387,24 +292,3 @@ function rcField(cid,exceptId){return`<div class="field rc-field"><label class="
 LIVE.rcLive=(el,e)=>{const s=$('#rcState');if(!s)return;const v=el.value.replace(/\D/g,'');if(v!==el.value&&!(e&&e.isComposing))el.value=v; /* never rewrite the box while the keyboard is still composing a word */
   if(v.length<4){s.textContent='';s.className='rc-state';return}
   try{rcCheck(v,el.dataset.c,el.dataset.x);s.textContent='✓ '+v+' is free';s.className='rc-state ok'}catch(e){s.textContent=e.message;s.className='rc-state bad'}};
-/* ---------- change 14: UPI payments waiting for the office to confirm them and add the invoice no. ---------- */
-const rcPending=()=>vPayments().filter(p=>p.needsRc&&p.status==='SUCCESS').sort((a,b)=>(a.paidAt||a.entryAt)-(b.paidAt||b.entryAt));
-function feeConfirm(){need('fees.confirm','confirm UPI payments');const l=rcPending();
-  return`<div class="panel"><h2>UPI payments to confirm ${pill(l.length+' waiting',l.length?'warn':'good')}</h2>
-   <p class="note" style="margin:0 0 12px">These UPI payments are received and verified by the bank, and already count as paid for the student. Check each one (UTR in the bank statement / gateway), then add the invoice no. from the invoice book. The invoice is then issued and emailed to the student.</p>
-   <div class="tablewrap"><table><thead><tr><th>Paid on</th><th>Student</th><th>Course</th><th>Batch</th><th>Sem</th><th class="num">Amount</th><th>UTR</th><th>Paid from</th><th>Invoice date</th><th></th></tr></thead><tbody>
-   ${l.map(p=>{const s=stu(p.studentId);const o=p.orderId&&db.upiOrders.find(x=>x.id===p.orderId);return`<tr><td>${fmtT(p.paidAt||p.entryAt)}</td><td><button class="lnk" data-act="openStudent" data-id="${E(s.id)}"><b>${E(s.name)}</b></button><small class="muted mono" style="display:block">${E(s.enrol)}</small>${p.studentNote?`<small class="muted" style="display:block">Remark: ${E(p.studentNote)}</small>`:''}</td><td>${E(course(s.course).name)}</td><td class="mono">${E(batchOf(p))}</td><td>${p.sem}</td><td class="num amt">${inr(p.amount)}</td><td class="mono">${E(p.upiRef||'—')}</td><td>${o&&o.source==='office'?'Office QR':'Student portal'}</td><td>${fmtD(p.invoiceDate)}</td>
-     <td><button class="btn sm primary" data-act="rcConfirm" data-id="${E(p.id)}">Confirm · add invoice no.</button></td></tr>`}).join('')||'<tr><td colspan="10" class="empty">Nothing to confirm. Every UPI payment has its invoice no.</td></tr>'}</tbody></table></div></div>`}
-ACT.rcConfirm=el=>{need('fees.confirm','confirm UPI payments');const p=db.payments.find(x=>x.id===el.dataset.id);if(!p||!p.needsRc)throw new Error('This payment already has its invoice no.');guardStudent(p.studentId);const s=stu(p.studentId);
-  closeDialog();dialog(`<h3>Confirm UPI payment</h3><div class="panel" style="padding:12px;margin:0 0 12px"><div class="rline"><span>Student</span><b>${E(s.name)} · ${E(s.enrol)}</b></div><div class="rline"><span>Amount</span><b>${inr(p.amount)} · Semester ${p.sem} · Batch ${E(batchOf(p))}</b></div>
-   <div class="rline"><span>UTR</span><b class="mono">${E(p.upiRef||'—')}</b></div><div class="rline"><span>Paid on</span><b>${fmtT(p.paidAt||p.entryAt)}</b></div><div class="rline"><span>Invoice date</span><b>${fmtD(p.invoiceDate)}</b></div>${remarksText(p)?`<div class="rline"><span>Remarks</span><b>${E(remarksText(p))}</b></div>`:''}</div>
-   <form data-form="rcConfirm" data-id="${E(p.id)}" class="grid" style="gap:10px">${rcField(s.course,p.id)}${F('cnote','Remarks (optional)',{attrs:'maxlength="200" placeholder="Any note about this confirmation"'})}
-    <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-act="closeDialog">Not now</button><button class="btn primary">Confirm and issue invoice</button></div></form>`,'Confirm UPI payment');const i=$('#f_rc');if(i)i.focus()};
-FORM.rcConfirm=(f,d)=>{need('fees.confirm','confirm UPI payments');const p=db.payments.find(x=>x.id===f.dataset.id);if(!p||!p.needsRc)throw new Error('This payment already has its invoice no.');guardStudent(p.studentId);if(p.status!=='SUCCESS')throw new Error('Only a successful payment can be confirmed');
-  const s=stu(p.studentId);const rc=rcCheck(d.rc,payCourse(p),p.id);const u=cur();
-  p.rc=rc;p.needsRc=false;p.rcAt=Date.now();p.rcBy=u.name;p.rcById=u.id;p.confirmedBy=u.name;p.confirmedAt=p.rcAt;if(u.signId)p.signId=u.signId; /* change 23: signed by the person who confirmed it */const cn=capText(d.cnote,'Remarks',200);if(cn)p.confirmNote=cn;
-  log('UPI payment confirmed','Payment',rc,{invoiceNo:''},{invoiceNo:rc,student:s.enrol,amount:inr(p.amount),utr:p.upiRef||''});
-  if(db.settings.mail.sendReceipts)queueMail({kind:'receipt',paymentId:p.id,studentId:s.id,to:[s.email],subject:`Fee invoice ${p.rc} - ${db.college.short}`});
-  notify('payment',`Your fee invoice ${rc} is ready`,`${inr(p.amount)} · Semester ${p.sem}. Open Fees to download it.`,{students:[s.id],portal:'sfees',tone:'good',self:true});
-  notify('payment',`UPI payment confirmed · ${s.name}`,`${inr(p.amount)} · invoice ${rc} · by ${u.name}`,{roles:rolesWith('fees.confirm'),staff:'fees',tab:'receipts',tone:'good',sid:s.id});
-  save();closeDialog();renderPage();showReceipt(p,true);toast(`Invoice ${rc} added · invoice emailed to ${s.email}`)};

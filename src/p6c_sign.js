@@ -18,10 +18,10 @@ const signOf=u=>u?signById(u.signId):null;
 const signState=u=>{const s=signOf(u);return!s?'none':s.sample?'sample':'own'};
 
 /* who signs this invoice, and with which signature (null: invoice not issued yet / nobody known) */
-function invSigner(p){if(!p||p.needsRc)return null;
+function invSigner(p){if(!p||!p.rc)return null;
   const byId=id=>id?db.users.find(x=>x.id===id&&staffUser(x)):null;
   const byName=n=>n?db.users.find(x=>staffUser(x)&&x.name===n):null;
-  let u=byId(p.rcById)||byId(p.byId)||byName(p.rcBy||p.confirmedBy)||(p.mode==='UPI'?null:byName(p.by));
+  let u=byId(p.rcById)||byId(p.byId)||byName(p.rcBy)||byName(p.by);
   const sg=signById(p.signId)||signOf(u);
   if(!u&&sg)u=byId(sg.userId);
   return u||sg?{name:u?u.name:'',role:u?u.role:'',sign:sg}:null}

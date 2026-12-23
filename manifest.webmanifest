@@ -1,14 +1,14 @@
 {
-  "name": "NPCTE – College ERP",
-  "short_name": "NPCTE",
-  "description": "NPCTE college ERP: students, fees, receipts, audit and notices (B.Ed / M.Ed, Mehsana)",
+  "name": "Karve Trust ERP",
+  "short_name": "Karve ERP",
+  "description": "Karve Trust fee office demo: students, semester fees, invoices and audit",
   "id": "/",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#14284b",
-  "theme_color": "#14284b",
+  "background_color": "#2b1740",
+  "theme_color": "#2b1740",
   "icons": [
     {
       "src": "/icons/icon-192.png",

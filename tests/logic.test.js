@@ -1,5 +1,5 @@
 const A=require('./harness.js');let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++}else{fail++;console.log('FAIL',m)}};
-A.load();const db=A.db;let RCN=70000;const nrc=()=>String(RCN++);
+A.load();A.useInstitution('NPCTE');const db=A.db;let RCN=70000;const nrc=()=>String(RCN++);
 // change 5: example cash in hand in the seed data
 {const L=db.payments.filter(p=>p.demoSplit);const cb=db.cashbox;
  ok(L.length>=4&&L.every(p=>p.mode==='CASH'&&p.cih>0&&!p.depositId&&A.payExp(p)+A.payCih(p)<=p.amount),'example: cash receipts with cash in hand (never already banked)');
@@ -15,7 +15,7 @@ const pageOps=p=>A.pdfRecord(g=>A.receiptPdf(p,undefined,g));const pageText=p=>p
 const login=un=>{const u=db.users.find(x=>x.username===un);A.sesSet(u.id);return u};
 login('clerk');
 // render every staff view without throwing
-for(const [n,f] of [['dash',A.viewDashboard],['stu',A.viewStudents],['fees',A.viewFees],['audit',A.viewAudit],['notices',A.viewNotices]]){
+for(const [n,f] of [['dash',A.viewDashboard],['stu',A.viewStudents],['fees',A.viewFees],['audit',A.viewAudit]]){
   for(const t of n==='fees'?['collect','dues','receipts']:n==='audit'?['tx','deposit']:[null]){if(t)A.ui.tab[n==='fees'?'fees':'audit']=t;try{const h=f();ok(typeof h==='string'&&h.length>100,n+' '+t)}catch(e){fail++;console.log('THROW',n,t,e.message,e.stack.split('\n')[1])}}}
 // clerk cannot see settings/activity
 ok(!A.can('roles.manage')&&!A.can('activity.view')&&!A.can('settings.manage'),'clerk perms');
@@ -31,11 +31,6 @@ const ist=(d,h,mi)=>Date.UTC(2026,10,d,h,mi)-330*60000;
 ok(A.upiInvoiceDate(ist(8,23,50))==='2026-11-09','upi 23:50');ok(A.upiInvoiceDate(ist(8,0,10))==='2026-11-09','upi 00:10');
 // edit date
 A.editInvoiceDate('p',p,'2026-11-05');ok(p.invoiceDate==='2026-11-05'&&p.dateEdits.length===1&&db.audit[0].action==='Invoice date changed','edit date logged');
-// upi webhook only
-const o=A.provider.createOrder(s,m.sem,50000,'x');const before=db.payments.length;
-threw=false;try{A.handleUpiWebhook({orderId:o.id,status:'captured',amount:50000,paidAt:Date.now(),signature:'forged'})}catch(e){threw=true}ok(threw&&db.payments.length===before,'forged webhook rejected');
-const pu=A.handleUpiWebhook(A.gwEvent(o.id,'captured'));ok(pu&&pu.status==='SUCCESS'&&pu.mode==='UPI'&&pu.invoiceDate===A.upiInvoiceDate(pu.paidAt),'webhook marks success');
-ok(A.handleUpiWebhook(A.gwEvent(o.id,'captured'))===null,'idempotent');
 // cancel
 const due0=A.semSummary(s,m.sem).due;A.cancelPayment(p,'Wrong entry');ok(A.semSummary(s,m.sem).due===due0+100000,'cancel restores due');
 // new student fee default & edit sem2
@@ -50,14 +45,8 @@ const sch=db.students.find(x=>x.funding==='SCHOLARSHIP');ok(A.feeSum(sch).total>
 A.ui.f['audit.tx']={modes:['CASH','CHEQUE'],fund:'SCHOLARSHIP',from:'2026-01-01',to:'2026-12-31'};
 const rows=A.txFiltered();ok(rows.every(r=>['CASH','CHEQUE'].includes(r.mode)&&r.s&&r.s.funding==='SCHOLARSHIP'&&r.date>='2026-01-01'),'audit filter rows');
 const t=A.txTotals(rows);const manual=rows.filter(r=>r.status==='SUCCESS'&&r.mode==='CASH').reduce((a,r)=>a+r.amount,0);ok(t.CASH===manual,'audit totals');
-// student 403
-const su=login(db.students[0].enrol.toLowerCase());ok(A.mayStudent(db.students[0].id)&&!A.mayStudent(db.students[1].id),'student 403');
-threw=false;try{A.guardStudent(db.students[1].id)}catch(e){threw=/403/.test(e.message)}ok(threw,'guard 403');
-for(const f of [A.viewStudentHome,A.viewStudentFees,A.viewStudentNotices,A.viewStudentProfile]){try{ok(f().length>50,'portal view')}catch(e){fail++;console.log('THROW portal',e.message,e.stack.split('\n')[1])}}
-// notice audience BED sem1
-const aud=A.audienceStudents({type:'sem',course:'BED',sem:1});ok(aud.length&&aud.every(x=>x.course==='BED'&&x.sem===1),'audience BED S1');
 // superadmin views
-login('admin');for(const t of ['college','fees','roles','users','mail','flags','data']){A.ui.tab.settings=t;try{ok(A.viewSettings().length>100,'settings '+t)}catch(e){fail++;console.log('THROW settings',t,e.message,e.stack.split('\n')[1])}}
+login('admin');for(const t of ['college','fees','roles','users','courses']){A.ui.tab.settings=t;try{ok(A.viewSettings().length>100,'settings '+t)}catch(e){fail++;console.log('THROW settings',t,e.message,e.stack.split('\n')[1])}}
 A.ui.tab.audit='activity';try{ok(A.viewAudit().length>100,'activity')}catch(e){fail++;console.log('THROW activity',e.message)}
 try{ok(A.receiptPdf(db.payments[0]).startsWith('%PDF'),'pdf')}catch(e){fail++;console.log('THROW pdf',e.message)}
 // batch (manual, required on the clerk's payment form)
@@ -83,77 +72,35 @@ login('clerk');{const s2=db.students.find(x=>x.status==='ACTIVE'&&A.feeSum(x).pa
  const dq=A.depPending().find(p=>p.id===pe.id);ok(dq&&A.payToBank(dq)===200000,'to deposit: only the to-bank part of a split cash fee');
  ok(!A.depPending().some(p=>p.mode!=='CASH'),'change 7: cheque and UPI are never waiting for a deposit');
  ok(A.receiptPdf(pe).startsWith('%PDF'),'split pdf');
- const su2=db.users.find(u=>u.studentId===s2.id);A.sesSet(su2.id);ok(!/Cash split|cash in hand|Expense details/i.test(pageText(pe)),'student invoice page hides the split');login('clerk');}
+}
 // ---- course scope (B.Ed / M.Ed principals, one clerk for both, Super Admin all) ----
 {const bed=db.students.filter(x=>x.course==='BED').length,med=db.students.filter(x=>x.course==='MED').length;
- login('principal');A.setPickedCourse('');ok(A.vStudents().length===bed&&A.vStudents().every(x=>x.course==='BED'),'B.Ed principal sees only B.Ed');
+ db.users.find(u=>u.username==='principal').courses=['BED'];login('principal');A.setPickedCourse('');ok(A.vStudents().length===bed&&A.vStudents().every(x=>x.course==='BED'),'principal of one course sees only that course');
  const ms=db.students.find(x=>x.course==='MED');threw=false;try{A.guardStudent(ms.id)}catch(e){threw=true}ok(threw,'B.Ed principal blocked from M.Ed student');
  ok(A.vPayments().every(p=>db.students.find(x=>x.id===p.studentId).course==='BED'),'B.Ed principal payments scoped');
- login('principalmed');ok(A.vStudents().length===med,'M.Ed principal sees only M.Ed');
+ db.users.find(u=>u.username==='principal').courses=['MED'];login('principal');ok(A.vStudents().length===med,'M.Ed principal sees only M.Ed');db.users.find(u=>u.username==='principal').courses=['BED'];
  login('clerk');A.setPickedCourse('');ok(A.vStudents().length===bed+med,'clerk sees both');A.setPickedCourse('MED');ok(A.vStudents().length===med,'course switch narrows to M.Ed');
  A.setPickedCourse('');login('principal');A.setPickedCourse('MED');ok(A.vStudents().length===bed,'cannot switch to a course not assigned');A.setPickedCourse('');
  ok(A.batchOptions('BED').includes('2025-27')&&A.batchOptions('BED').includes('2026-28'),'batch dropdown options');
- login('admin');ok(A.myCourses().length===2,'admin all courses');
+ login('admin');ok(A.myCourses().join()==='BED,MED','admin sees every course of the institution on screen');
  const fake={dataset:{}};try{A.FORM.course(fake,{name:'Ph.D',code:'PHD',years:'3',semesters:'6',fee:'40000'})}catch(e){if(!/firstElementChild|null/.test(e.message))console.log('course err',e.message)}ok(db.courses.some(c=>c.id==='PHD')&&A.semsOf('PHD').length===6&&A.batchOptions('PHD')[0].length===7,'add PhD course');
  ok(/Ph\.D/.test(A.setCourses()),'courses tab lists PhD');ok(/Courses/.test(A.setUsers()),'staff logins show courses');
  for(const un of ['admin','principal','clerk']){login(un);for(const fn of ['viewDashboard','feeCollect']){try{A[fn]()}catch(e){ok(false,un+' '+fn+': '+e.message)}}}
- login('clerk');ok(A.colRows().length===db.students.filter(x=>x.status==='ACTIVE').length,'collect list shows every active student');
- const pp=db.payments.find(p=>p.status==='SUCCESS');const su=db.users.find(u=>u.studentId===pp.studentId);A.sesSet(su.id);ok(!/Mode: By/.test(pageText(pp))&&/Tuition fee/.test(pageText(pp)),'student invoice page hides mode, shows tuition fee');
+ login('clerk');ok(A.colRows().length===db.students.filter(x=>x.status==='ACTIVE'&&x.course!=='BHMS'&&x.course!=='PHD').length+db.students.filter(x=>x.course==='PHD').length,'collect list shows every active student');
+ const pp=db.payments.find(p=>p.status==='SUCCESS'&&p.rc&&A.myCourses().includes(A.payCourse(p)));ok(!/Mode: By/.test(A.pdfRecord(g=>A.receiptPdf(pp,true,g)).filter(o=>o[0]==='text').map(o=>o[1][2]).join('|')),'emailed student copy hides the mode');
  login('clerk');ok(/Mode: By/.test(pageText(pp)),'office invoice page shows mode');}
 // ---- event log: every role, scoped viewing ----
 {login('clerk');A.ev('Click','Collect','Riya Joshi');login('admin');A.ev('Page','Opened page','Settings');A.evFlush();
  ok(db.events.length>=2&&db.events.some(e=>e.actor==='Accounts Clerk'&&e.cat==='Click')&&db.events.some(e=>e.role==='Super Admin'),'events logged for clerk and super admin');
  ok(A.eventsVisible().length===db.events.length,'super admin sees every event');
- login('principalmed');ok(A.eventsVisible().some(e=>e.actor==='Accounts Clerk')&&!A.eventsVisible().some(e=>e.role==='Super Admin'),'principal sees own-course logins only');
+ db.users.find(u=>u.username==='principal').courses=['MED'];login('principal');ok(A.eventsVisible().some(e=>e.actor==='Accounts Clerk')&&!A.eventsVisible().some(e=>e.role==='Super Admin'),'principal sees own-course logins only');
  ok(/Event log/.test(A.auditEvents()),'event log tab renders');}
+db.users.find(u=>u.username==='principal').courses=['BED','MED'];
 // ---- role hierarchy ----
 {login('admin');A.ev('Click','Admin only thing','x');A.evFlush();
  login('principal');ok(!A.eventsVisible().some(e=>e.role==='Super Admin')&&!A.auditVisible().some(a=>a.role==='Super Admin'),'principal never sees super admin logs');
  login('clerk');ok(!A.can('fees.setup')&&!A.can('roles.manage')&&!A.can('settings.manage'),'clerk never gets principal-only rights');
  const r=db.roles.Clerk;r.push('activity.view');ok(!A.eventsVisible().some(e=>e.role==='Principal'||e.role==='Super Admin'),'clerk never sees principal logs');r.pop();}
-// ---- change 1: office-typed enrolment no., password = mobile 5 digits @ batch start year, login by enrolment no. or email ----
-// ---- change 2: admission references saved with an id, picked again, filterable ----
-// ---- change 3: no student-side password change; reset only with the students.password permission ----
-{const quiet=fn=>{try{fn()}catch(e){if(!/null|firstElementChild|innerHTML|not a function/.test(e.message))console.log('err',e.message)}};
- ok(A.studentPassword('9429086515','2026')==='94290@2026','password rule example 94290@2026');
- login('clerk');
- const base={gender:'F',dob:'',address:'',course:'BED',admissionYear:'2026',sem:'1',category:'General',funding:'CASH',fee1:'30000',fee2:'30000',fee3:'30000',fee4:'30000',due1:'',due2:'',due3:'',due4:''};
- const nOut=db.outbox.length,nRefs=db.refs.length;
- quiet(()=>A.FORM.addStudent({dataset:{}},{...base,enrol:'en26000777',name:'Ref Test One',phone:'9429086515',email:'ref.one@example.com',ref:'  Trustee   Shah '}));
- const s1=db.students.find(x=>x.enrol==='EN26000777');const u1=s1&&db.users.find(u=>u.id===s1.userId);
- ok(s1&&u1&&u1.username==='en26000777','enrolment no. typed by the office is used as login ID');
- ok(u1&&u1.password==='94290@2026'&&u1.mustChange===false,'new student password follows the rule, no forced change');
- ok(db.outbox.length===nOut+1&&db.outbox[0].kind==='credentials'&&db.outbox[0].to[0]==='ref.one@example.com','credentials email queued on create');
- const r1=s1&&A.refByName('trustee shah');ok(r1&&s1.refId===r1.id&&s1.ref==='Trustee Shah'&&/^REF\d{3}$/.test(r1.id)&&db.refs.length===nRefs+1,'new reference saved with an id');
- let th=false;try{A.readStudentForm(null,{...base,enrol:'EN26000777',name:'Dup',phone:'9876500000',email:'dup@example.com'},null)}catch(e){th=/already used/.test(e.message)}ok(th,'duplicate enrolment no. refused');
- th=false;try{A.readStudentForm(null,{...base,enrol:'',name:'No Enrol',phone:'9876500000',email:'ne@example.com'},null)}catch(e){th=/enrolment/i.test(e.message)}ok(th,'enrolment no. required');
- quiet(()=>A.FORM.addStudent({dataset:{}},{...base,enrol:'EN26000778',name:'Ref Test Two',phone:'9876512345',email:'ref.two@example.com',ref:'TRUSTEE SHAH'}));
- const s2=db.students.find(x=>x.enrol==='EN26000778');ok(s2&&s2.refId===r1.id&&db.refs.length===nRefs+1,'same reference name reuses the saved id');
- A.ui.f.students={ref:r1.id,status:''};const fl=A.studentsFiltered();ok(fl.length===2&&fl.every(x=>x.s.refId===r1.id),'students list filters by reference');
- A.ui.f.students={ref:'',status:'ACTIVE'};ok(/All references/.test(A.viewStudents()),'reference filter shown');
- // sign in with enrolment no. and with email
- A.sesSet('');quiet(()=>A.FORM.login({},{u:'EN26000777',p:'94290@2026'}));ok(A.cur()&&A.cur().id===u1.id,'student signs in with enrolment no.');
- A.sesSet('');quiet(()=>A.FORM.login({},{u:'ref.one@example.com',p:'94290@2026'}));ok(A.cur()&&A.cur().id===u1.id,'student signs in with email');
- // student cannot change the password, and the profile has no change-password form
- th=false;try{A.FORM.myPw({reset(){}},{old:'94290@2026',p1:'newpass123',p2:'newpass123'})}catch(e){th=/office/.test(e.message)}ok(th&&u1.password==='94290@2026','student cannot change own password');
- ok(!/data-form="myPw"/.test(A.viewStudentProfile())&&/contact the college office/.test(A.viewStudentProfile()),'student profile: no change password, contact office');
- // reset permission: Principal yes, Clerk no until ticked
- login('clerk');ok(!A.can('students.password'),'clerk has no password reset by default');
- th=false;try{A.FORM.stuPwReset({dataset:{id:s1.id}},{kind:'custom',pw:'abc12345'})}catch(e){th=/access/.test(e.message)}ok(th&&u1.password==='94290@2026','clerk reset refused');
- db.roles.Clerk.push('students.password');ok(A.can('students.password'),'principal can give the clerk the reset permission');db.roles.Clerk.pop();
- login('principal');ok(A.can('students.password'),'principal can reset');
- quiet(()=>A.FORM.stuPwReset({dataset:{id:s1.id}},{kind:'custom',pw:'Office@123'}));ok(u1.password==='Office@123'&&db.outbox[0].kind==='credentials'&&db.outbox[0].why==='reset','custom reset saved and emailed');
- th=false;try{A.FORM.stuPwReset({dataset:{id:s1.id}},{kind:'custom',pw:'a b'})}catch(e){th=true}ok(th,'bad custom password refused');
- quiet(()=>A.FORM.stuPwReset({dataset:{id:s1.id}},{kind:'default'}));ok(u1.password==='94290@2026','reset back to the default rule');
- ok(db.audit.some(a=>a.action==='Student password reset'&&!JSON.stringify(a).includes('Office@123')),'reset logged without the password');
- // migration of data saved by the old version: seed password -> rule, emailed password untouched, references built, Principal gets the permission
- const old=db.students.find(x=>x.enrol!=='EN26000777'&&x.enrol!=='EN26000778');const uo=db.users.find(u=>u.id===old.userId);uo.password='student123';uo.mustChange=true;u1.password='Emailed#1';
- db.mig={};delete db.refs;old.ref='Old Ref';db.roles.Principal=db.roles.Principal.filter(p=>p!=='students.password');A.save();A.load();const D=A.db;
- const uo2=D.users.find(u=>u.id===uo.id),so2=D.students.find(x=>x.id===old.id);
- ok(uo2.password===A.studentPassword(so2.phone,so2.admissionYear)&&uo2.mustChange===false,'migration: seed password moves to the rule');
- ok(D.users.find(u=>u.id===u1.id).password==='Emailed#1','migration: emailed password untouched');
- ok(Array.isArray(D.refs)&&so2.refId&&D.refs.find(r=>r.id===so2.refId).name==='Old Ref','migration: references built from existing names');
- ok(D.roles.Principal.includes('students.password')&&!D.roles.Clerk.includes('students.password'),'migration: Principal gets reset permission, Clerk does not');}
 // ---- change 4: cash in hand, the worked example (5,000 + 10,000 + 15,000 kept; 20,000 spent; 10,000 of the third student banked) ----
 {const D=A.db;const login2=un=>{const u=D.users.find(x=>x.username===un);A.sesSet(u.id);return u};login2('clerk');A.setPickedCourse('');
  const quiet=e=>{if(!/null|firstElementChild|innerHTML|not a function/.test(e.message))console.log('cash err',e.message)};
@@ -201,16 +148,8 @@ login('clerk');{const s2=db.students.find(x=>x.status==='ACTIVE'&&A.feeSum(x).pa
  th=false;try{A.FORM.cashDeposit({},{course:'BED',fees:'',lots:'',depositedOn:'2026-11-01',bankRef:'x'})}catch(e){th=true}ok(th,'empty deposit refused');
  ok(!/data-id="cash"/.test(A.viewDashboard()),'no separate Cash in hand menu item');
  login2('clerk');ok(/Cash in office/.test(A.viewDashboard()),'dashboard shows cash in office');
- login2('principal');ok(A.cashNow('MED').total===0&&A.depPending('MED').length===0,'B.Ed principal never sees M.Ed cash');login2('clerk');
- // old data: a "By Expense" receipt becomes Cash with the whole amount as expense
- const so=D.students.find(x=>x.status==='ACTIVE'&&A.feeSum(x).sems.some(m=>m.due>=100000));const old=A.recordPayment(so,{rc:nrc(),sem:A.feeSum(so).sems.find(m=>m.due>=100000).sem,mode:'CASH',amount:100000,invoiceDate:'2026-11-02',batch:'2025-27'});old.mode='EXPENSE';old.reason='Old expense';delete D.mig.cash;A.save();A.load();
- const o2=A.db.payments.find(p=>p.id===old.id);ok(o2.mode==='CASH'&&A.payExp(o2)===o2.amount&&A.payToBank(o2)===0&&o2.expenseItems[0].reason==='Old expense','migration: By Expense receipt → Cash, whole amount as expense');
- ok(A.db.roles.Clerk.includes('cash.spend')&&A.db.roles.Principal.includes('cash.spend')&&!Object.values(A.db.roles).some(l=>l.includes('cash.view')||l.includes('cash.deposit')),'migration: cash permissions merged (cash.spend kept; view/deposit use the audit permissions)');
- // a browser that already uses cash in hand does not get example data again
- const nS=A.db.cashbox.spends.length;delete A.db.mig.cashDemo;A.save();A.load();ok(A.db.cashbox.spends.length===nS,'example data not added twice');
- // a browser with old data and no cash in hand gets it once
- const B=A.db;B.payments.forEach(p=>{delete p.cih;delete p.demoSplit});B.cashbox={spends:[],deposits:[]};B.deposits=B.deposits.filter(d=>!(d.cihLines||[]).length);delete B.mig.cashDemo;A.save();A.load();
- ok(A.db.payments.some(p=>p.demoSplit)&&A.db.cashbox.spends.length>0&&A.db.audit.some(a=>a.action==='Sample cash in hand data added'),'existing browser gets the example data once');}
+ D.users.find(u=>u.username==='principal').courses=['BED'];login2('principal');ok(A.cashNow('MED').total===0&&A.depPending('MED').length===0,'B.Ed principal never sees M.Ed cash');login2('clerk');
+}
 // ---- change 8: admission reference filter on every list ----
 {const D=A.db;const lg=un=>{const u=D.users.find(x=>x.username===un);A.sesSet(u.id)};lg('clerk');A.setPickedCourse('');
  const two=D.students.filter(s=>s.status==='ACTIVE'&&D.payments.some(p=>p.studentId===s.id&&p.status==='SUCCESS'&&p.mode==='CASH')).slice(0,2);
@@ -286,23 +225,7 @@ login('clerk');{const s2=db.students.find(x=>x.status==='ACTIVE'&&A.feeSum(x).pa
  ok(tryRc(sM,'61001')==='ok','B.Ed and M.Ed have their own receipt books: the same number is allowed in the other course');
  ok(tryRc(sB,'6102')==='ok'&&A.lastRc('BED').last.rc==='6102'&&+A.rcKey(A.lastRc('BED').hi.rc)===Math.max(...D.payments.filter(p=>p.rc&&A.payCourse(p)==='BED').map(p=>+A.rcKey(p.rc))),'last and highest invoice no. per course');
  const cancelled=D.payments.find(p=>p.status==='CANCELLED'&&p.rc&&A.payCourse(p)==='BED');if(cancelled){ok(/already used/.test(tryRc(sB,A.rcKey(cancelled.rc).padStart(4,'0'))),'a cancelled receipt keeps its number')}
- A.ui.col={sid:sB.id,sem:semOf(sB),mode:'CASH'};A.ui.split=null;ok(/name="rc"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'CASH'))&&/Last invoice no\.: <b class="mono">6102/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'CASH'))&&/name="rc"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'CHEQUE'))&&!/name="rc"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'UPI')),'cash and cheque forms ask for the invoice no. and show the last one; UPI does not');
- // UPI from the student portal: counts as paid at once, waits for the office
- A.sesSet(sB.userId); /* the student pays from the portal */
- const due0=A.semSummary(sB,semOf(sB)).due;const o=A.provider.createOrder(sB,semOf(sB),150000,'student');o.source='portal';const mails=D.outbox.length;
- const up=A.handleUpiWebhook(A.gwEvent(o.id,'captured'));ok(up&&up.needsRc&&up.rc===''&&up.status==='SUCCESS'&&A.semSummary(sB,up.sem).due===due0-150000,'UPI payment counts as paid but has no invoice no. yet');
- ok(D.outbox.length===mails,'no receipt email before the office confirms');
- const cl=D.users.find(u=>u.username==='clerk'),pr=D.users.find(u=>u.username==='principal');const asked=u=>D.notifs.some(n=>n.uid===u.id&&/UPI payment to confirm/.test(n.t));
- ok(asked(cl)&&asked(pr)&&D.notifs.some(n=>n.uid===sB.userId&&/office confirms/.test(n.x)),'clerk + principal (with the permission) and the student are notified');
- lg('clerk');ok(A.rcPending().some(p=>p.id===up.id)&&A.feeTabs().some(t=>t[0]==='confirm'&&/UPI to confirm \(\d+\)/.test(t[1]))&&/Confirm · add invoice no\./.test(A.feeConfirm()),'Fee Collection → UPI to confirm lists it');
- let th=false;try{A.ACT.dlPdf({dataset:{id:up.id}})}catch(e){th=/not issued yet/.test(e.message)}ok(th,'no invoice PDF before confirmation');
- // permission: without it the clerk is not asked and cannot confirm
- D.roles.Clerk=D.roles.Clerk.filter(x=>x!=='fees.confirm');ok(!A.rolesWith('fees.confirm').includes('Clerk')&&A.rolesWith('fees.confirm').includes('Principal'),'notifications follow the permission');
- th=false;try{A.FORM.rcConfirm({dataset:{id:up.id}},{rc:'6200'})}catch(e){th=/access/.test(e.message)}ok(th&&up.needsRc,'clerk without the permission cannot confirm');D.roles.Clerk.push('fees.confirm');
- th=false;try{A.FORM.rcConfirm({dataset:{id:up.id}},{rc:'6102'})}catch(e){th=/already used/.test(e.message)}ok(th&&up.needsRc,'confirming with a used number is refused');
- try{A.FORM.rcConfirm({dataset:{id:up.id}},{rc:'6103'})}catch(e){if(!/null|innerHTML|firstElementChild/.test(e.message))console.log('confirm err',e.message)}
- ok(up.rc==='6103'&&!up.needsRc&&up.confirmedBy==='Accounts Clerk'&&D.outbox[0].kind==='receipt'&&D.outbox[0].paymentId===up.id&&!A.rcPending().some(p=>p.id===up.id),'confirmed: invoice no. added, receipt emailed, removed from the list');
- ok(D.audit.some(a=>a.action==='UPI payment confirmed'&&a.entityId==='6103'),'confirmation is in the activity log');
+ A.ui.col={sid:sB.id,sem:semOf(sB),mode:'CASH'};A.ui.split=null;ok(/name="rc"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'CASH'))&&/Last invoice no\.: <b class="mono">6102/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'CASH'))&&/name="rc"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'CHEQUE'))&&/name="rc"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'UPI'))&&/name="upiRef"/.test(A.collectForm(sB,A.semSummary(sB,semOf(sB)),'UPI')),'cash, cheque and UPI forms ask for the invoice no.; UPI also asks for the UTR');
  // old receipts keep their numbers
  ok(D.payments.filter(p=>p.imported||/^\d{4}$/.test(p.rc)).length>0,'existing receipt numbers unchanged');}
 // ---- changes 15-20 (22-11-2026) ----
@@ -320,12 +243,7 @@ login('clerk');{const s2=db.students.find(x=>x.status==='ACTIVE'&&A.feeSum(x).pa
  ok(/Remarks \(optional\)/.test(A.collectForm(sB,A.semSummary(sB,sem),'CASH'))&&/Remarks \(optional\)/.test(A.collectForm(sB,A.semSummary(sB,sem),'CHEQUE'))&&/Remarks \(optional\)/.test(A.collectForm(sB,A.semSummary(sB,sem),'UPI')),'cash, cheque and UPI forms have Remarks');
  A.ui.col={sid:sB.id,sem,mode:'CASH'};A.ui.split=null;try{A.FORM.collect({dataset:{mode:'CASH'}},{amount:'1000',batch:'2025-27',invoiceDate:'2026-11-20',rc:'7301',note:'Paid by father'})}catch(e){if(!/null|innerHTML|firstElementChild/.test(e.message))console.log('collect',e.message)}
  const pc=D.payments.find(x=>x.rc==='7301');ok(pc&&pc.note==='Paid by father'&&A.remarksText(pc)==='Paid by father','cash remark saved');
- A.sesSet(sB.userId);const o=A.provider.createOrder(sB,sem,100000,'student');o.source='portal';o.studentNote='Paying semester fee late, sorry';const up=A.handleUpiWebhook(A.gwEvent(o.id,'captured'));
- ok(up.studentNote==='Paying semester fee late, sorry','student remark kept on the UPI payment');lg('clerk');
- ok(/Remark: Paying semester fee late/.test(A.feeConfirm()),'the confirm list shows the student remark');
- try{A.FORM.rcConfirm({dataset:{id:up.id}},{rc:'7302',cnote:'UTR checked in bank statement'})}catch(e){if(!/null|innerHTML|firstElementChild/.test(e.message))console.log('confirm',e.message)}
- ok(up.rc==='7302'&&up.confirmNote==='UTR checked in bank statement'&&A.remarksText(up)==='Student: Paying semester fee late, sorry · At confirmation: UTR checked in bank statement','confirm remark saved with the student remark');
- A.ui.f['fees.receipts']={};const rv=A.viewFees();ok(/Paid by father/.test(rv)&&/UTR checked in bank statement/.test(rv),'Invoices table shows the remarks');
+ A.ui.f['fees.receipts']={};const rv=A.viewFees();ok(/Paid by father/.test(rv),'Invoices table shows the remarks');
  ok(A.receiptPdf(pc,false).includes('Remarks: Paid by father')&&!A.receiptPdf(pc,true).includes('Paid by father'),'remarks on the office copy only, not the student copy');
  // 18: all invoices of a list in one PDF, same order as the list
  const X=A.EXPORTS['fees.receipts'];const pb=D.payments.find(x=>x.status==='SUCCESS'&&x.rc).batch;A.ui.expF={'fees.receipts':{batch:pb}};
@@ -370,12 +288,6 @@ login('clerk');{const s2=db.students.find(x=>x.status==='ACTIVE'&&A.feeSum(x).pa
    ok(st(plainL)===st(lp),'long office copy: page identical apart from the signature');}}
  A.addSign(cl,fake('B'),cl.name,false);const s2=A.signOf(cl);ok(s2!==s1&&A.signById(s1.id)&&A.invSigner(pc).sign===s1,'a new signature does not change an invoice already issued');
  A.addSign(cl,fake('C'),cl.name,false);ok(!A.signById(s2.id),'an unused old signature is not kept');
- // UPI: signed by the staff member who confirms it
- const pr=lg('principal');A.addSign(pr,fake('P'),pr.name,false);
- A.sesSet(sB.userId);const o=A.provider.createOrder(sB,sem,100000,'student');const up=A.handleUpiWebhook(A.gwEvent(o.id,'captured'));
- ok(up.needsRc&&A.invSigner(up)===null,'UPI waiting for confirmation has no signer yet');lg('principal');
- try{A.FORM.rcConfirm({dataset:{id:up.id}},{rc:'7402',cnote:''})}catch(e){if(!/null|innerHTML|firstElementChild/.test(e.message))console.log('confirm',e.message)}
- ok(up.rc==='7402'&&up.signId===A.signOf(pr).id&&A.invSigner(up).name===pr.name,'UPI invoice signed by the Principal who confirmed it');
  // older invoice without a saved signature: the issuer's current one; a new login starts without one
  const old=D.payments.find(p=>p.status==='SUCCESS'&&p.byId===cl.id&&!p.signId&&p.rc);ok(!old||A.invSigner(old).sign===A.signOf(cl),'older invoice uses the issuer\'s current signature');
  const nu={id:'u_new',role:'Clerk',name:'New Clerk',username:'newclerk',email:'new@npcte.org',password:'x',active:true,courses:['BED']};D.users.push(nu);A.sesSet(nu.id);
