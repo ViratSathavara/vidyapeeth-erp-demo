@@ -1,16 +1,15 @@
 {
-  "name": "npcte-erp-demo",
+  "name": "karve-trust-erp",
   "version": "1.0.0",
   "private": true,
-  "description": "NPCTE College ERP - Phase 1 demo (B.Ed / M.Ed, Karve Trust, Mehsana). Single-file app, data in browser localStorage.",
+  "description": "Karve Trust fee office demo (NPCTE and BHMS). Single-file app, sample data in browser localStorage.",
   "scripts": {
     "start": "node serve.js",
     "build": "bash src/make-index.sh",
     "check": "bash src/make-index.sh --check",
-    "test": "node tests/logic.test.js && node --test tests/*.test.cjs",
-    "demo:trust": "node server/demo.cjs"
+    "test": "node tests/logic.test.js && node tests/trust.test.js"
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=18"
   }
 }

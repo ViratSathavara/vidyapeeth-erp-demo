@@ -20,15 +20,15 @@ head='''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>NPCTE ERP</title>
-<meta name="description" content="NPCTE College ERP - The New Progressive College of Teachers' Education, Mehsana">
-<meta name="theme-color" content="#14284b">
+<title>Karve Trust ERP</title>
+<meta name="description" content="Karve Trust fee office - demo with sample data">
+<meta name="theme-color" content="#2b1740">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="NPCTE">
+<meta name="apple-mobile-web-app-title" content="Karve ERP">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 </head>

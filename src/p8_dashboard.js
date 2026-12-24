@@ -15,7 +15,7 @@ function lineChart(keys,vals){
   const grid=[0,.25,.5,.75,1].map(t=>`<line x1="${L}" x2="${W-R}" y1="${y(top*t)}" y2="${y(top*t)}" class="gl"/><text x="${L-6}" y="${y(top*t)+4}" text-anchor="end" class="tk">${short(top*t)}</text>`).join('');
   return`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Collection per month, last 12 months">${grid}
    <polygon points="${x(0)},${y(0)} ${pts} ${x(vals.length-1)},${y(0)}" class="area"/><polyline points="${pts}" class="ln"/>
-   ${vals.map((v,i)=>`<a data-act="goto" data-to="audit" data-sub="tx" data-f="${J({from:keys[i]+'-01',to:monthEnd(keys[i]),modes:['CASH','CHEQUE','UPI'],status:'SUCCESS'})}" tabindex="0" role="link" aria-label="${MON[+keys[i].slice(5)-1]} ${keys[i].slice(0,4)}: ${inr(v)}"><circle cx="${x(i)}" cy="${y(v)}" r="9" class="hit"/><circle cx="${x(i)}" cy="${y(v)}" r="3.5" class="pt"/><title>${MON[+keys[i].slice(5)-1]} ${keys[i].slice(0,4)}: ${inr(v)}</title></a>
+   ${vals.map((v,i)=>`<a data-act="goto" data-to="audit" data-sub="tx" data-f="${J({from:keys[i]+'-01',to:monthEnd(keys[i]),modes:[...PAY_MODES],status:'SUCCESS'})}" tabindex="0" role="link" aria-label="${MON[+keys[i].slice(5)-1]} ${keys[i].slice(0,4)}: ${inr(v)}"><circle cx="${x(i)}" cy="${y(v)}" r="9" class="hit"/><circle cx="${x(i)}" cy="${y(v)}" r="3.5" class="pt"/><title>${MON[+keys[i].slice(5)-1]} ${keys[i].slice(0,4)}: ${inr(v)}</title></a>
    <text x="${x(i)}" y="${H-10}" text-anchor="middle" class="tk">${MON[+keys[i].slice(5)-1]}</text>`).join('')}</svg>`;
 }
 const short=p=>{const r=p/100;return r>=1e7?(r/1e7).toFixed(1)+'Cr':r>=1e5?(r/1e5).toFixed(r>=1e6?0:1)+'L':r>=1e3?Math.round(r/1e3)+'k':String(Math.round(r))};
@@ -45,23 +45,24 @@ function viewDashboard(){
   const allP=okP();const pays=allP;const today_=sum(pays.filter(p=>p.invoiceDate===T),p=>p.amount);const month=sum(pays.filter(p=>p.invoiceDate.slice(0,7)===M),p=>p.amount);
   const dl=L.map(s=>({s,sm:feeSum(s)})).filter(x=>x.sm.payable>0).sort((a,b)=>b.sm.payable-a.sm.payable);const outst=sum(dl,x=>x.sm.payable);
   /* change 4: expenses of this month = expense parts of cash fees + expenses paid from cash in hand */const expM=sum(allP.filter(p=>p.invoiceDate.slice(0,7)===M),payExp)+sum(cashbox().spends.filter(x=>x.status==='ACTIVE'&&x.date.slice(0,7)===M&&inScope(x.course)),x=>x.amount);const cashOffice=can('audit.view')?cashNow('').total:0;const sch=L.filter(s=>s.funding==='SCHOLARSHIP').length;
-  const clerk=u.role==='Clerk';const mF={from:M+'-01',to:monthEnd(M),modes:['CASH','CHEQUE','UPI'],status:'SUCCESS'};
+  const clerk=u.role==='Clerk';const mF={from:M+'-01',to:monthEnd(M),modes:[...PAY_MODES],status:'SUCCESS'};
   const k=[
     !clerk&&kpi('Students',L.length,`${L.filter(s=>s.course==='BED').length} B.Ed · ${L.filter(s=>s.course==='MED').length} M.Ed`,'students',null,{status:'ACTIVE'}),
-    kpi('Collected today',inr(today_),fmtD(T),'audit','tx',{from:T,to:T,modes:['CASH','CHEQUE','UPI'],status:'SUCCESS'},'good'),
+    kpi('Collected today',inr(today_),fmtD(T),'audit','tx',{from:T,to:T,modes:[...PAY_MODES],status:'SUCCESS'},'good'),
     kpi('Collected this month',inr(month),MON[+M.slice(5)-1]+' '+M.slice(0,4),'audit','tx',mF),
     kpi('Total outstanding',inr(outst),dl.length+' students · '+dl.filter(x=>x.sm.overdue).length+' overdue','fees','dues',{},'warn'),
     !clerk&&kpi('Scholarship students',sch,'SC / ST · by scholarship','students',null,{fund:'SCHOLARSHIP',status:'ACTIVE'}),
-    can('audit.view')?kpi('Cash in office',inr(cashOffice),'to deposit + cash in hand · expenses this month '+inr(expM),'audit','cash',null):kpi('Expenses this month',inr(expM),'from cash fees and cash in hand','audit','tx',{from:M+'-01',to:monthEnd(M),modes:['CASH'],split:'exp',status:'SUCCESS'})].filter(Boolean);
+    !college().cashBook?'':can('audit.view')?kpi('Cash in office',inr(cashOffice),'to deposit + cash in hand · expenses this month '+inr(expM),'audit','cash',null):kpi('Expenses this month',inr(expM),'from cash fees and cash in hand','audit','tx',{from:M+'-01',to:monthEnd(M),modes:['CASH'],split:'exp',status:'SUCCESS'})].filter(Boolean);
   const keys=monthKeys(12);const vals=keys.map(m=>sum(pays.filter(p=>p.invoiceDate.slice(0,7)===m),p=>p.amount));
   const yFrom=keys[0]+'-01';const inY=allP.filter(p=>p.invoiceDate>=yFrom);
   const modeParts=[['Cash',sum(inY.filter(p=>p.mode==='CASH'),p=>p.amount),'d-cash',{to:'audit',sub:'tx',f:{from:yFrom,modes:['CASH']}}],['Cheque',sum(inY.filter(p=>p.mode==='CHEQUE'),p=>p.amount),'d-cheque',{to:'audit',sub:'tx',f:{from:yFrom,modes:['CHEQUE']}}],
     ['UPI',sum(inY.filter(p=>p.mode==='UPI'),p=>p.amount),'d-upi',{to:'audit',sub:'tx',f:{from:yFrom,modes:['UPI']}}]];
+  if(PAY_MODES.includes('BANK'))modeParts.push(['Bank transfer',sum(inY.filter(p=>p.mode==='BANK'),p=>p.amount),'d-bank',{to:'audit',sub:'tx',f:{from:yFrom,modes:['BANK']}}]);
   const catBars=CATS.map(c=>[c,L.filter(s=>s.category===c).length,'cat-'+c,{to:'students',f:{cat:c,status:'ACTIVE'}}]);
   const fundBars=[['By Cash',L.filter(s=>s.funding==='CASH').length,'c-cash',{to:'students',f:{fund:'CASH',status:'ACTIVE'}}],['By Scholarship',sch,'c-sch',{to:'students',f:{fund:'SCHOLARSHIP',status:'ACTIVE'}}]];
   const hr=+new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hour:'2-digit',hour12:false}).format(Date.now());const greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
   const acts=(can('students.edit')?'<button class="btn" data-act="newStudent">Add student</button>':'')+(can('fees.collect')?'<button class="btn primary" data-act="nav" data-id="fees">Collect fee</button>':'');
-  return head(`${greet}, ${u.name.split(/[ ,]/)[0]}`,`${db.college.short} · ${fmtD(T)}${clerk?' · fee view':''}`,acts)+
+  return head(`${greet}, ${u.name.split(/[ ,]/)[0]}`,`${college().short} · ${fmtD(T)}${clerk?' · fee view':''}`,acts)+
   `<div class="kpis k${k.length}">${k.join('')}</div>
   <div class="grid charts"><div class="panel"><h2>Collection per month <small class="muted">last 12 months · tap a point</small></h2>${lineChart(keys,vals)}</div>
    <div class="panel"><h2>Collection by mode <small class="muted">last 12 months</small></h2>${donut(modeParts)}</div>
@@ -70,6 +71,8 @@ function viewDashboard(){
   <div class="grid three-col">
    <div class="panel"><h2>Top pending dues <button class="btn sm" data-act="goto" data-to="fees" data-sub="dues">All</button></h2><div class="list">${dl.slice(0,7).map(x=>`<button class="li pick" data-act="openStudent" data-id="${E(x.s.id)}"><div><b>${E(x.s.name)}</b><small>${E(x.s.enrol)} · ${E(classLabel(x.s))}</small></div><span class="amt ${x.sm.overdue?'t-bad':''}">${inr(x.sm.payable)}</span></button>`).join('')||'<p class="note">No dues. Everyone is paid up.</p>'}</div></div>
    <div class="panel"><h2>Latest 10 payments <button class="btn sm" data-act="goto" data-to="fees" data-sub="receipts">All</button></h2><div class="list">${allP.sort((a,b)=>b.entryAt-a.entryAt).slice(0,10).map(p=>`<button class="li pick" data-act="viewReceipt" data-id="${E(p.id)}"><div><b>${E(stu(p.studentId).name)}</b><small>${E(rcShow(p))} · ${modeName(p.mode)} · ${fmtD(p.invoiceDate)}</small></div><span class="amt">${inr(p.amount)}</span></button>`).join('')||'<p class="note">No payments yet.</p>'}</div></div>
-   </div>`;
+   ${college().verifyFirst
+     ?`<div class="panel"><h2>Waiting for verification <button class="btn sm" data-act="goto" data-to="fees" data-sub="verify">All</button></h2><div class="list">${pendingPays().slice(0,6).map(p=>`<button class="li pick" data-act="reviewPay" data-id="${E(p.id)}"><div><b>${E(stu(p.studentId).name)}</b><small>${modeName(p.mode)} · ${fmtT(p.entryAt)}</small></div><span class="amt">${inr(p.amount)}</span></button>`).join('')||'<p class="note">Nothing is waiting.</p>'}</div></div>`
+     :`<div class="panel"><h2>Recent fee reminders</h2><div class="list">${db.reminders.filter(r=>r.ids.some(id=>stu(id)&&inScope(stu(id).course))).slice(0,5).map(r=>`<div class="li"><div><b>${E(r.title)}</b><small>${fmtT(r.at)} · ${r.ids.length} student${r.ids.length>1?'s':''}</small></div></div>`).join('')||'<p class="note">No reminders sent yet.</p>'}</div></div>`}</div>`;
 }
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('svg a[data-act]')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});

@@ -7,30 +7,19 @@
    ===================================================================== */
 const NT_MAX=80;
 const NT_CATS=[
- {k:'payment',l:'Payment received',g:'fees'},{k:'payfail',l:'Payment failed',g:'fees'},{k:'cancel',l:'Invoice cancelled',g:'fees'},
- {k:'datechange',l:'Invoice date changed',g:'fees'},{k:'reminder',l:'Fee reminder',g:'fees'},{k:'due',l:'Fee due / overdue',g:'fees'},
- {k:'notice',l:'Notice',g:'notices'},{k:'credentials',l:'Login details',g:'other'},{k:'mailfail',l:'Email failed',g:'other'},
+ {k:'payment',l:'Payment received',g:'fees'},{k:'confirm',l:'Payment to verify',g:'fees'},{k:'cancel',l:'Invoice cancelled',g:'fees'},
+ {k:'datechange',l:'Invoice date changed',g:'fees'},{k:'mailfail',l:'Email failed',g:'other'},
  {k:'enquiry',l:'Admission enquiry',g:'other'},{k:'security',l:'Security',g:'other'},{k:'system',l:'System',g:'other'}];
 const ntCat=k=>NT_CATS.find(c=>c.k===k)||{k,l:'Notification',g:'other'};
 function ntInit(){if(!Array.isArray(db.notifs))db.notifs=[]}
-/* rooms, as in the Socket.IO design: user:<id>, role:<role>, course:<code>, sem:<course>-<n>, college */
-function audienceStudents(a){
-  const act=db.students.filter(s=>s.status==='ACTIVE');
-  if(!a||a.type==='all')return act;
-  if(a.type==='course')return act.filter(s=>s.course===a.course);
-  if(a.type==='sem')return act.filter(s=>s.course===a.course&&s.sem===+a.sem);
-  if(a.type==='students')return act.filter(s=>(a.ids||[]).includes(s.id));
-  return[];
-}
-const audienceLabel=a=>!a||a.type==='all'?'All students':a.type==='course'?course(a.course).name+' (all semesters)':a.type==='sem'?`${course(a.course).name} Sem ${a.sem}`:a.type==='students'?((a.ids||[]).length===1?(stu(a.ids[0])||{}).name||'1 student':(a.ids||[]).length+' students'):'—';
 function ntRecipients(o){
   const out=new Map();const act=cur();
   (o.users||[]).forEach(id=>{const u=db.users.find(x=>x.id===id&&x.active);if(u)out.set(u.id,u)});
   /* staff only hear about students of their own courses */
   const oc=o.course||(o.sid&&stu(o.sid)?stu(o.sid).course:'');
-  (o.roles||[]).forEach(r=>db.users.filter(u=>u.active&&u.role===r&&(!oc||u.role==='Super Admin'||(u.courses||[]).includes(oc))).forEach(u=>out.set(u.id,u)));
-  const sids=o.students||(o.audience?audienceStudents(o.audience).map(s=>s.id):[]);
-  sids.forEach(id=>{const s=stu(id);const u=s&&db.users.find(x=>x.id===s.userId&&x.active);if(u)out.set(u.id,u)});
+  /* principals and clerks hear only about their own institution */
+  const mine=u=>!u.inst||u.inst===institution().id;
+  (o.roles||[]).forEach(r=>db.users.filter(u=>u.active&&u.role===r&&mine(u)&&(!oc||isTrustUser(u)||(u.courses||[]).includes(oc))).forEach(u=>out.set(u.id,u)));
   if(act&&!o.self)out.delete(act.id);
   return[...out.values()];
 }
@@ -44,8 +33,7 @@ function notify(cat,title,text,o={}){
   if(!rs.length){if(ntLive&&act&&!o.key)actorPop(title,text);return 0}let n=0;
   rs.forEach(u=>{
     const key=o.key?o.key+'|'+u.id:'';if(key&&db.notifs.some(x=>x.key===key))return;
-    const portal=u.role==='Student';
-    db.notifs.unshift({id:uid('nt'),ts:o.ts||Date.now(),uid:u.id,k:cat,t:title,x:text||'',tone:o.tone||'info',route:portal?(o.portal||''):(o.staff||''),tab:portal?'':(o.tab||''),sid:o.sid||'',read:false,key,by:act?act.name:'System'});n++;
+    db.notifs.unshift({id:uid('nt'),ts:o.ts||Date.now(),uid:u.id,k:cat,t:title,x:text||'',tone:o.tone||'info',route:o.staff||'',tab:o.tab||'',sid:o.sid||'',read:false,key,by:act?act.name:'System'});n++;
   });
   if(ntLive&&act){const mine=db.notifs.slice(0,n).filter(x=>x.uid===act.id);if(mine.length)setTimeout(()=>deliverLive(mine),0);else if(!o.key)actorPop(title,text)}
   if(n)ntPrune();
@@ -56,20 +44,6 @@ function ntPrune(){const seen={};db.notifs=db.notifs.filter(x=>{seen[x.uid]=(see
 const ntUnread=u=>u?db.notifs.reduce((a,n)=>a+(n.uid===u.id&&!n.read?1:0),0):0;
 const ntMine=u=>u?db.notifs.filter(n=>n.uid===u.id):[];
 const ago=ts=>{const s=Math.max(0,(Date.now()-ts)/1000);if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';const d=Math.floor(s/86400);return d===1?'yesterday':d<7?d+' days ago':fmtD(istDate(ts))};
-
-/* automatic fee alerts (spec §5.5): X days before the due date and when overdue */
-function ntSync(){
-  if(!db||!db.students)return;ntInit();const T=today();const X=+db.settings.reminderDays||7;
-  db.students.filter(s=>s.status==='ACTIVE').forEach(s=>{
-    feeSum(s).sems.forEach(m=>{
-      if(!m.started||!(m.due>0)||!m.dueDate)return;const left=diffDays(m.dueDate,T);
-      if(left<0)notify('due',`Semester ${m.sem} fee is overdue`,`${inr(m.due)} was due on ${fmtD(m.dueDate)}. Please pay at the office or with UPI.`,{students:[s.id],key:`over:${s.id}:${m.sem}`,tone:'bad',portal:'sfees',self:true});
-      else if(left<=X)notify('due',`Semester ${m.sem} fee due ${left===0?'today':left===1?'tomorrow':'in '+left+' days'}`,`${inr(m.due)} is due on ${fmtD(m.dueDate)}.`,{students:[s.id],key:`soon:${s.id}:${m.sem}`,tone:'warn',portal:'sfees',self:true});
-    });
-  });
-  ntPrune();
-}
-function ntSeed(){ntInit();ntSync()}
 
 /* repeated wrong passwords */
 const ntFails={};
@@ -100,17 +74,17 @@ function sysPopup(n){showPopup(n.t,n.x,n.id)}
 function renderNotifyBar(){const slot=document.getElementById('notifySlot');if(!slot)return;let perm='unsupported';try{perm='Notification' in window?Notification.permission:'unsupported'}catch(e){}
   let hide=false;try{hide=sessionStorage.getItem('npcte_nbar')==='1'}catch(e){}
   if(perm==='granted'||perm==='unsupported'||hide){slot.innerHTML='';return}
-  slot.innerHTML=`<div class="installbar ib-app nbar" role="region" aria-label="Notifications"><div class="seal" aria-hidden="true">🔔</div><div><b>${perm==='denied'?'Notifications are blocked on this device':'Turn on notifications'}</b><small>${perm==='denied'?'Fee alerts and notices cannot pop up. Phone Settings → Apps → NPCTE → Notifications → Allow.':'Get fee alerts, payments and notices as phone notifications, like WhatsApp.'}</small></div>
+  slot.innerHTML=`<div class="installbar ib-app nbar" role="region" aria-label="Notifications"><div class="seal" aria-hidden="true">🔔</div><div><b>${perm==='denied'?'Notifications are blocked on this device':'Turn on notifications'}</b><small>${perm==='denied'?'Alerts cannot pop up. Allow notifications for this site in the browser or phone settings.':'Get payment and verification alerts on this device.'}</small></div>
    <div class="actions nowrap">${perm==='default'?'<button class="btn primary" data-act="askNotify">Turn on</button>':'<button class="btn" data-act="notifCheck">Check</button>'}<button class="btn" data-act="nbarHide" aria-label="Hide">Later</button></div></div>`}
 /* "Test notification" on every profile: shows a popup now, or after 10 s so the phone can be locked first */
 function notifyPanelHtml(){const perm=!('Notification' in window)?'unsupported':Notification.permission;
-  return`<p class="note" style="margin:0 0 8px">Popups for payments, fee alerts and notices on this device.</p>
+  return`<p class="note" style="margin:0 0 8px">Popups for payments and verifications on this device.</p>
    <div class="rline"><span>Popups on this device</span><b>${perm==='granted'?'On':perm==='denied'?'Blocked in phone settings':perm==='unsupported'?'Not supported here':'Off'}</b></div>
    ${perm==='default'?'<button class="btn primary" data-act="askNotify">Turn on notifications</button>':''}
    <div class="actions" style="margin-top:8px">${perm==='granted'?'<button class="btn" data-act="testPop" data-d="0">Test notification now</button><button class="btn" data-act="testPop" data-d="10">Test in 10 s (close the app)</button>':''}<button class="btn" data-act="notifCheck">Check this device</button></div>
-   ${perm==='denied'?'<p class="note">Open the phone Settings → Apps → NPCTE (or your browser) → Notifications, and allow them.</p>':''}
+   ${perm==='denied'?'<p class="note">Open the phone Settings → Apps → Karve ERP (or your browser) → Notifications, and allow them.</p>':''}
    <label class="chk" style="margin-top:8px"><input type="checkbox" data-change="mute" ${muted()?'':'checked'}> Sound for live notifications</label>
-   <details class="note" style="margin-top:8px"><summary>No popup on the lock screen?</summary><p>Android: Settings → Apps → NPCTE (or Chrome / Samsung Internet) → Notifications → turn on <b>Pop on screen</b> / <b>Alert</b> and <b>Lock screen</b>. Also allow the app in Battery → <b>Unrestricted</b>.<br>iPhone: add the app to the Home Screen from Safari first; then Settings → Notifications → NPCTE → Lock Screen + Banners.</p></details>`}
+   <details class="note" style="margin-top:8px"><summary>No popup on the lock screen?</summary><p>Android: Settings → Apps → Karve ERP (or Chrome / Samsung Internet) → Notifications → turn on <b>Pop on screen</b> / <b>Alert</b> and <b>Lock screen</b>. Also allow the app in Battery → <b>Unrestricted</b>.<br>iPhone: add the app to the Home Screen from Safari first; then Settings → Notifications → Karve ERP → Lock Screen + Banners.</p></details>`}
 /* a toast that names the notification and opens it on tap */
 function liveToast(n){
   const box=document.getElementById('livebox')||(()=>{const b=document.createElement('div');b.id='livebox';b.setAttribute('aria-live','polite');document.body.appendChild(b);return b})();

@@ -1,7 +1,7 @@
 /* =====================================================================
-   Students (spec §6): list, add / edit form, profile, login + credentials email
+   Students (spec §6): list, add / edit form, profile. Office records only; students do not sign in.
    ===================================================================== */
-const SEMS=[1,2,3,4];
+const SEMS=[1,2,3,4]; /* refilled by useInstitution() */
 const fundLabel=f=>f==='SCHOLARSHIP'?'By Scholarship':'By Cash';
 const statusLabel={ACTIVE:'Active',LEFT:'Left',PASSED:'Passed'};
 const PAGE=25;
@@ -69,31 +69,31 @@ function viewStudents(){
 ACT.clearF=el=>{const sc=el.dataset.scope;const keep=ui.f[sc];ui.f[sc]={sort:keep.sort,dir:keep.dir,page:0};if(sc==='students')ui.f[sc].status='ACTIVE';renderPage()};
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches&&e.target.matches('tr.click[data-act]')){e.preventDefault();e.target.click()}});
 const avatar=s=>s.photo?`<img class="av" src="${E(s.photo)}" alt="">`:`<div class="av" aria-hidden="true">${E(initials(s.name))}</div>`;
-ACT.exportStudents=()=>{need('students.view');showCsv('NPCTE students',['Enrolment no','Name','Gender','DOB','Phone','Email','Address','Course','Batch','Semester','Category','Funding','Status','Admission reference','Sem 1 fee','Sem 2 fee','Sem 3 fee','Sem 4 fee','Paid','Due now'],
+ACT.exportStudents=()=>{need('students.view');showCsv(college().short+' students',['Enrolment no','Name','Gender','DOB','Phone','Email','Address','Course','Batch','Semester','Category','Funding','Status','Admission reference','Sem 1 fee','Sem 2 fee','Sem 3 fee','Sem 4 fee','Paid','Due now'],
   studentsFiltered().map(({s,sm})=>[s.enrol,s.name,s.gender,fmtD(s.dob),s.phone,s.email,s.address,course(s.course).name,defaultBatch(s),s.sem,s.category,fundLabel(s.funding),statusLabel[s.status],s.ref||'',...SEMS_ALL().map(n=>semFee(s,n)?semFee(s,n).amount/100:''),sm.paid/100,sm.payable/100]))};
 
 /* ---------- add / edit form ---------- */
 function studentForm(s){
   const isNew=!s;const T=today();const y=+T.slice(0,4);const st=db.settings;
-  const c0=pickedCourse()||myCourses()[0]||'BED';const y0=+T.slice(5,7)>=6?y:y-1;
+  const c0=pickedCourse()||myCourses()[0];const y0=+T.slice(5,7)>=6?y:y-1;
   const d=s||{name:'',gender:'',dob:'',phone:'',email:'',address:'',course:c0,admissionYear:y0,sem:1,category:'General',funding:'CASH',scholarshipNote:'',ref:'',status:'ACTIVE',fees:semsOf(c0).map(n=>({sem:n,amount:(st.feeDefault[c0]||[])[n-1]||0,due:defaultDue(c0,y0,n)}))};
   /* the office types the enrolment no. for a new student; changing it later stays with the Principal / Super Admin */
   const showEnrol=isNew||canChangeEnrol();
   ui.photo=d.photo||'';
   return`<button class="btn x" data-act="close">Close</button><h2>${isNew?'Add student':'Edit '+E(d.name)}</h2>
-  <p class="muted">Student records are managed by staff.</p>
+  <p class="muted" style="margin:4px 0 14px">${isNew?'Office record only. Students do not sign in.':'Enrolment no. '+E(d.enrol)}</p>
   <form data-form="${isNew?'addStudent':'editStudent'}" ${isNew?'':`data-id="${E(d.id)}"`} class="grid" style="gap:18px" novalidate>
    <fieldset class="fs"><legend>Personal</legend><div class="form">
     ${F('name','Full name',{val:d.name,req:true,span:1,attrs:'maxlength="80" autocomplete="off"'})}
     ${F('gender','Gender',{val:d.gender,opts:[['','Select'],['F','Female'],['M','Male'],['O','Other']]})}
     ${F('dob','Date of birth',{type:'date',val:d.dob,attrs:`max="${T}"`})}
-    ${F('phone','Mobile',{type:'tel',val:d.phone,req:true,attrs:'inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" data-live="loginPrev"'})}
-    ${F('email','Email',{type:'email',val:d.email,attrs:'maxlength="120" data-live="loginPrev"'})}
+    ${F('phone','Mobile',{type:'tel',val:d.phone,req:true,attrs:'inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}"'})}
+    ${F('email','Email',{type:'email',val:d.email,req:true,attrs:'maxlength="120"'})}
     ${F('address','Address',{type:'textarea',val:d.address,span:1,rows:2})}
     <div class="field span"><span class="label">Photo</span><div class="photo-row"><div id="photoPrev">${ui.photo?`<img class="av lg" src="${E(ui.photo)}" alt="">`:`<div class="av lg">${E(initials(d.name||'?'))}</div>`}</div><label class="btn sm"><input type="file" accept="image/*" data-change="photo" class="sr"> Choose photo</label>${ui.photo?'<button type="button" class="btn sm" data-act="photoClear">Remove</button>':''}</div></div>
    </div></fieldset>
    <fieldset class="fs"><legend>Course</legend><div class="form">
-    ${showEnrol?F('enrol','Enrolment no.',{val:d.enrol||'',req:true,ph:'e.g. EN24022032',attrs:'maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" data-live="loginPrev"'}):''}
+    ${showEnrol?F('enrol','Enrolment no.',{val:d.enrol||'',req:true,ph:'e.g. EN24022032',attrs:'maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false"'}):''}
     ${F('course','Course',{val:d.course,opts:db.courses.filter(c=>mayCourse(c.id)&&(c.active!==false||c.id===d.course)).map(c=>[c.id,c.name]),req:true,attrs:'data-change="formCourse"'})}
     <div class="field" id="batchWrap">${batchSelect(d.course,d.admissionYear)}</div>
     <div class="field" id="semWrap">${semSelect(d.course,d.sem)}</div>
@@ -109,7 +109,7 @@ function studentForm(s){
    </div></fieldset>
    <fieldset class="fs"><legend>Tuition fee per semester</legend><div class="semfees" id="semFees">${semFeeFields(d.course,d.fees)}</div>
     <p class="note" id="feeNote">${feeNoteText(d.course)}</p></fieldset>
-   <div class="actions sticky-actions"><button class="btn primary big">${isNew?'Save student and create login':'Save changes'}</button><button type="button" class="btn" data-act="close">Cancel</button></div>
+   <div class="actions sticky-actions"><button class="btn primary big">${isNew?'Save student':'Save changes'}</button><button type="button" class="btn" data-act="close">Cancel</button></div>
   </form>`;
 }
 /* batch dropdown (value = admission year), semester dropdown and tuition fields follow the chosen course */
@@ -121,13 +121,6 @@ function semFeeFields(cid,fees){return semsOf(cid).map(n=>{const fe=(fees||[]).f
      <label class="label" for="f_due${n}">Due date</label><input id="f_due${n}" name="due${n}" type="date" value="${E(fe.due||'')}"></div>`}).join('')}
 const feeNoteText=cid=>`Pre-filled from the default tuition fee (${inr(((db.settings.feeDefault[cid]||[])[0])||0)} per semester). Change any semester for this student only.`;
 const canChangeEnrol=()=>{const r=(cur()||{}).role;return r==='Super Admin'||r==='Principal'};
-
-/* ---------- live login preview on the Add student form (change 1) ---------- */
-const loginIdText=(en,mail)=>{en=String(en||'').trim().toUpperCase();mail=String(mail||'').trim().toLowerCase();return(en||'(enrolment no.)')+' or '+(mail||'(email)')};
-const loginPwText=(ph,y)=>String(ph||'').replace(/\D/g,'').length>=5?studentPassword(ph,y):'(type the mobile number)';
-function loginPrev(f){if(!f||f.dataset.form!=='addStudent')return;const a=$('#lpId'),b=$('#lpPw');
-  if(a)a.textContent=loginIdText(f.enrol&&f.enrol.value,f.email&&f.email.value);if(b)b.textContent=loginPwText(f.phone&&f.phone.value,f.admissionYear&&f.admissionYear.value)}
-LIVE.loginPrev=el=>loginPrev(el.form);
 
 /* ---------- admission reference picker (change 2) ----------
    Click / focus the field: the saved references open as a list (filtered while typing, with the number of students).
@@ -175,8 +168,7 @@ document.addEventListener('change',e=>{if(e.target.name==='funding')$('#schNote'
 CHG.formCourse=el=>{const f=el.form;if(!f)return;const c=f.course.value,y=+f.admissionYear.value;
   if(el.name==='course'){$('#batchWrap').innerHTML=batchSelect(c,y);$('#semWrap').innerHTML=semSelect(c,Math.min(+f.sem.value||1,semsOf(c).length))}
   const isNew=f.dataset.form==='addStudent';const sameLen=semsOf(c).every(n=>f['fee'+n]);
-  if(isNew&&!ui.feeTouched||!sameLen){$('#semFees').innerHTML=semFeeFields(c,semsOf(c).map(n=>({sem:n,amount:(db.settings.feeDefault[c]||[])[n-1]||0,due:defaultDue(c,y,n)})));$('#feeNote').textContent=feeNoteText(c)}
-  loginPrev(f)};
+  if(isNew&&!ui.feeTouched||!sameLen){$('#semFees').innerHTML=semFeeFields(c,semsOf(c).map(n=>({sem:n,amount:(db.settings.feeDefault[c]||[])[n-1]||0,due:defaultDue(c,y,n)})));$('#feeNote').textContent=feeNoteText(c)}};
 CHG.photo=el=>{const file=el.files&&el.files[0];if(!file)return;if(!/^image\//.test(file.type))throw new Error('Choose an image file');
   const img=new Image();const url=URL.createObjectURL(file);img.onload=()=>{const c=document.createElement('canvas'),S=160;const r=Math.max(S/img.width,S/img.height);c.width=c.height=S;const g=c.getContext('2d');g.drawImage(img,(S-img.width*r)/2,(S-img.height*r)/2,img.width*r,img.height*r);ui.photo=c.toDataURL('image/jpeg',.8);URL.revokeObjectURL(url);$('#photoPrev').innerHTML=`<img class="av lg" src="${ui.photo}" alt="">`};img.onerror=()=>toast('Could not read this image',true);img.src=url};
 ACT.photoClear=()=>{ui.photo='';$('#photoPrev').innerHTML='<div class="av lg">?</div>'};
@@ -185,8 +177,8 @@ function readStudentForm(f,d,old){
   const name=capText(d.name,'Name');if(name.length<2)throw new Error('Enter the student\'s full name');
   const enrol=old?null:readEnrol(d.enrol,null); /* a new student: the office types the enrolment no. */
   const phone=String(d.phone||'').replace(/\D/g,'');if(!/^[6-9]\d{9}$/.test(phone))throw new Error('Enter a 10-digit mobile number');
-  const email=String(d.email||'').trim().toLowerCase();if(email&&!MAIL_OK.test(email))throw new Error('Enter a valid email');
-  if(email&&db.students.some(s=>s!==old&&(s.email||'').toLowerCase()===email))throw new Error('Another student already uses this email');
+  const email=String(d.email||'').trim().toLowerCase();if(!MAIL_OK.test(email))throw new Error('Enter a valid email (invoices and reminders are sent there)');
+  if(db.students.some(s=>s!==old&&s.email.toLowerCase()===email))throw new Error('Another student already uses this email');
   if(!db.courses.some(c=>c.id===d.course)||!mayCourse(d.course))throw new Error('Choose a course you manage');
   const y=+d.admissionYear;if(!(y>=2015&&y<=+today().slice(0,4)+1))throw new Error('Check the admission year');
   if(!CATS.includes(d.category))throw new Error('Choose a category');
@@ -204,7 +196,7 @@ FORM.addStudent=(f,d)=>{
   db.students.push(s);
   log('Student added','Student',s.enrol,null,{name:s.name,enrol:s.enrol,course:s.course,sem:s.sem,category:s.category,funding:s.funding,ref:s.ref,fees:s.fees.map(x=>inr(x.amount)).join(' / ')});
   save();closeLayer();renderPage();openStudent(s.id);
-  toast(s.name+" added");
+  toast(`${s.name} added`);
 };
 ACT.openStudentD=el=>{closeDialog();openStudent(el.dataset.id)};
 FORM.editStudent=(f,d)=>{
@@ -214,17 +206,13 @@ FORM.editStudent=(f,d)=>{
   const en=d.enrol!==undefined?readEnrol(d.enrol,s):s.enrol;
   if(v.fees.some(x=>{const sm=semSummary(s,x.sem);return x.amount<sm.paid}))throw new Error('A semester fee cannot be lower than what is already paid for it');
   linkRef(v);
-  const u=db.users.find(x=>x.id===s.userId);
-  if(en!==s.enrol){if(u)u.username=en.toLowerCase();s.enrol=en}
+  s.enrol=en;
   Object.assign(s,v);if(d.status&&statusLabel[d.status])s.status=d.status;
-  if(u){u.name=s.name;u.email=s.email;u.phone=s.phone;u.active=s.status==='ACTIVE'||s.status==='PASSED'}
   const after={name:s.name,ref:s.ref||'',phone:s.phone,email:s.email,course:s.course,sem:s.sem,category:s.category,funding:s.funding,status:s.status,fees:s.fees.map(x=>inr(x.amount)).join(' / '),enrol:s.enrol};
   const b={},a={};Object.keys(after).forEach(k=>{if(String(before[k])!==String(after[k])){b[k]=before[k];a[k]=after[k]}});
   if(Object.keys(a).length)log('Student edited','Student',s.enrol,b,a);
   save();closeLayer();renderPage();openStudent(s.id);toast('Saved');
 };
-
-/* ---------- login details ---------- */
 
 /* ---------- profile ---------- */
 function semCards(s,o={}){
@@ -232,42 +220,42 @@ function semCards(s,o={}){
     return`<div class="semcard ${tone}"><div class="sc-h"><b>Semester ${m.sem}</b>${pill(m.overdue?'Overdue':m.status,tone)}</div>
     <div class="sc-r"><span>Fee</span><b>${inr(m.amount)}</b></div><div class="sc-r"><span>Paid</span><b>${inr(m.paid)}</b></div>${m.adj?`<div class="sc-r"><span>Expense adj.</span><b>${inr(m.adj)}</b></div>`:''}<div class="sc-r"><span>Due</span><b class="${m.due?'t-'+(m.overdue?'bad':'warn'):''}">${inr(m.due)}</b></div>
     <div class="bar ${m.overdue?'bad':''}"><i style="width:${Math.min(100,pct)}%"></i></div><small class="muted">${m.dueDate?'Due date '+fmtD(m.dueDate):'No due date'}</small>
-    ${o.collect&&m.due>0&&can('fees.collect')&&s.status==='ACTIVE'?`<button class="btn sm primary" data-act="collectFor" data-id="${E(s.id)}" data-sem="${m.sem}">Collect</button>`:''}
-    ${o.pay&&m.due>0?`<button class="btn ${m.started?'primary':''}" data-act="payNow" data-sem="${m.sem}"><span class="pay2"><b>Pay ${inr(m.due)}</b><small>${m.started?'with UPI':'in advance · UPI'}</small></span></button>`:''}</div>`}).join('')}</div>`;
+    ${o.collect&&m.due>0&&can('fees.collect')&&s.status==='ACTIVE'?`<button class="btn sm primary" data-act="collectFor" data-id="${E(s.id)}" data-sem="${m.sem}">Collect</button>`:''}</div>`}).join('')}</div>`;
 }
 function openStudent(id){
   if(!mayStudent(id))throw new Error('403 · Not allowed');const s=stu(id);if(!s)throw new Error('Student not found');const sm=feeSum(s);
   const pays=db.payments.filter(p=>p.studentId===s.id).sort((a,b)=>b.entryAt-a.entryAt);
+  const notes=db.reminders.filter(r=>r.ids.includes(s.id));
   const trail=db.audit.filter(a=>a.entityId===s.enrol||pays.some(p=>p.rc===a.entityId)).slice(0,30);
-  const u=db.users.find(x=>x.id===s.userId);const L=(k,v)=>`<div><span class="label">${E(k)}</span><b>${E(v||'—')}</b></div>`;
-  const mail=s.cred?(db.outbox.find(o=>o.id===s.cred.mailId)||s.cred):null;
+  const L=(k,v)=>`<div><span class="label">${E(k)}</span><b>${E(v||'—')}</b></div>`;
   drawer(`<button class="btn x" data-act="close">Close</button>
    <div class="who" style="margin:4px 0 6px">${s.photo?`<img class="av lg" src="${E(s.photo)}" alt="">`:`<div class="av lg">${E(initials(s.name))}</div>`}<div><h2 style="margin:0">${E(s.name)}</h2><small class="muted">${E(s.enrol)} · ${E(classLabel(s))} · ${E(statusLabel[s.status])}</small></div></div>
-   <div class="actions" style="margin:12px 0">${can('fees.collect')&&sm.payable>0?`<button class="btn primary" data-act="collectFor" data-id="${E(s.id)}">Collect fee</button>`:''}${can('notices.post')&&sm.payable>0?`<button class="btn" data-act="remindOne" data-id="${E(s.id)}">Send fee message</button>`:''}${can('students.edit')?`<button class="btn" data-act="editStudent" data-id="${E(s.id)}">Edit</button>`:''}<button class="btn" data-act="stuDl" data-f="xlsx" data-id="${E(s.id)}">Download Excel</button><button class="btn" data-act="stuDl" data-f="pdf" data-id="${E(s.id)}">Download PDF</button></div>
+   <div class="actions" style="margin:12px 0">${can('fees.collect')&&sm.payable>0?`<button class="btn primary" data-act="collectFor" data-id="${E(s.id)}">Collect fee</button>`:''}${can('reminders.send')&&sm.payable>0?`<button class="btn" data-act="remindOne" data-id="${E(s.id)}">Send fee message</button>`:''}${can('students.edit')?`<button class="btn" data-act="editStudent" data-id="${E(s.id)}">Edit</button>`:''}<button class="btn" data-act="stuDl" data-f="xlsx" data-id="${E(s.id)}">Download Excel</button><button class="btn" data-act="stuDl" data-f="pdf" data-id="${E(s.id)}">Download PDF</button></div>
    <div class="facts">${L('Mobile',s.phone)}${L('Email',s.email)}${L('Gender',{F:'Female',M:'Male',O:'Other'}[s.gender])}${L('Date of birth',fmtD(s.dob))}${L('Category',s.category)}${L('Funding',fundLabel(s.funding)+(s.scholarshipNote?' · '+s.scholarshipNote:''))}${L('Batch',defaultBatch(s))}${L('Admission reference',s.ref)}${L('Address',s.address)}</div>
    <h3>Semester fees ${pill('Due now '+inr(sm.payable),sm.payable?(sm.overdue?'bad':'warn'):'good')}</h3>${semCards(s,{collect:true})}
    <h3>Payments and invoices</h3><div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Invoice date</th><th>Batch</th><th>Sem</th><th>Mode</th><th class="num">Amount</th><th>Status</th><th>Remarks</th><th></th></tr></thead><tbody>
-   ${pays.map(p=>`<tr><td class="mono">${p.needsRc?pill('Invoice no. pending','warn'):E(p.rc)}</td><td>${fmtD(p.invoiceDate)}</td><td class="mono">${E(batchOf(p))}</td><td>${p.sem}</td><td>${modePill(p.mode)}</td><td class="num amt">${inr(p.amount)}${splitLine(p)}</td><td>${payPill(p.status)}</td><td class="wrap"><small>${E(remarksText(p)||'—')}</small></td><td><button class="btn sm" data-act="viewReceipt" data-id="${E(p.id)}">Invoice</button></td></tr>`).join('')||'<tr><td colspan="9" class="empty">No payments yet.</td></tr>'}</tbody></table></div>
+   ${pays.map(p=>`<tr><td class="mono">${E(rcShow(p))}</td><td>${fmtD(p.invoiceDate)}</td><td class="mono">${E(batchOf(p))}</td><td>${p.sem}</td><td>${modePill(p.mode)}</td><td class="num amt">${inr(p.amount)}${splitLine(p)}</td><td>${payPill(p.status)}</td><td class="wrap"><small>${E(remarksText(p)||'—')}</small></td><td><button class="btn sm" data-act="viewReceipt" data-id="${E(p.id)}">Invoice</button></td></tr>`).join('')||'<tr><td colspan="9" class="empty">No payments yet.</td></tr>'}</tbody></table></div>
+   <h3>Reminders sent to this student</h3><div class="list">${notes.slice(0,8).map(r=>`<div class="li"><div><b>${E(r.title)}</b><small>${fmtT(r.at)} · ${E(r.by)}</small></div></div>`).join('')||'<p class="note">No reminders yet.</p>'}</div>
    ${can('activity.view')?`<h3>Audit trail</h3><div class="list">${trail.map(a=>`<div class="li"><div><b>${E(a.action)}</b><small>${E(fmtT(a.at))} · ${E(a.actor)} (${E(a.role)})${a.after?' · '+E(diffText(a.before,a.after)):''}</small></div></div>`).join('')||'<p class="note">Nothing yet.</p>'}</div>`:''}`,true,s.name);
 }
 ACT.openStudent=el=>openStudent(el.dataset.id);
 const diffText=(b,a)=>{if(!a)return'';return Object.keys(a).map(k=>`${k}: ${b&&b[k]!==undefined?b[k]+' → ':''}${a[k]}`).join(', ').slice(0,220)};
 
 /* ---------- CSV import (spec §15.6: a template for students only) ---------- */
-const IMPORT_COLS=['enrol','name','gender','dob','phone','email','address','course','admissionYear','sem','category','funding','fee1','fee2','fee3','fee4','ref'];
+const IMPORT_COLS=['enrol','name','gender','dob','phone','email','address','course','admissionYear','sem','category','funding','fee1','fee2','fee3','fee4','ref']; /* extra columns fee5… are read for longer courses */
 ACT.importStudents=()=>{need('students.edit');drawer(`<button class="btn x" data-act="close">Close</button><h2>Import students from CSV</h2>
-  <p class="muted">Save your Excel sheet as CSV with these columns (first row = headings). Enrolment no. (enrol, e.g. EN24022032) is required and must be new, dates as YYYY-MM-DD, course code (e.g. BED or MED), funding CASH or SCHOLARSHIP, fees in rupees (blank = default). Email is optional.</p>
+  <p class="muted">Save your Excel sheet as CSV with these columns (first row = headings). Enrolment no. (enrol, e.g. EN24022032) is required and must be new, dates as YYYY-MM-DD, course code (e.g. BED or MED), funding CASH or SCHOLARSHIP, fees in rupees (blank = default).</p>
   <div class="actions" style="margin:10px 0"><button class="btn" data-act="importTpl">Download template</button><label class="btn"><input type="file" accept=".csv,text/csv" class="sr" data-change="importFile"> Choose CSV file</label></div>
   <div id="importOut"></div>`,true)};
-ACT.importTpl=()=>download('npcte-student-import-template.csv','﻿'+csvOf(IMPORT_COLS,[['EN'+today().slice(2,4)+'022032','Riya Patel','F','2003-04-15','9876543210','riya.patel@example.com','Mahesana','BED',today().slice(0,4),'1','SC','SCHOLARSHIP','30000','30000','30000','30000','COLLEGE']]),'text/csv;charset=utf-8');
+ACT.importTpl=()=>download('student-import-template.csv','﻿'+csvOf(IMPORT_COLS,[['EN'+today().slice(2,4)+'022032','Riya Patel','F','2003-04-15','9876543210','riya.patel@example.com','Mahesana','BED',today().slice(0,4),'1','SC','SCHOLARSHIP','30000','30000','30000','30000','COLLEGE']]),'text/csv;charset=utf-8');
 function parseCsv(t){const rows=[];let r=[],v='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'&&t[i+1]==='"'){v+='"';i++}else if(c==='"')q=false;else v+=c}else if(c==='"')q=true;else if(c===','){r.push(v);v=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;r.push(v);rows.push(r);r=[];v=''}else v+=c}if(v||r.length){r.push(v);rows.push(r)}return rows.filter(x=>x.some(y=>y.trim()))}
 CHG.importFile=el=>{const file=el.files&&el.files[0];if(!file)return;file.text().then(t=>{
   const rows=parseCsv(t.replace(/^﻿/,''));const hd=rows.shift().map(h=>h.trim());const miss=['enrol','name','phone','email','course','admissionYear','category'].filter(c=>!hd.includes(c));
   if(miss.length){$('#importOut').innerHTML=`<div class="err">Missing columns: ${E(miss.join(', '))}</div>`;return}
   const ok=[],bad=[];rows.forEach((r,i)=>{const d={};hd.forEach((h,j)=>d[h]=(r[j]||'').trim());d.course=(d.course||'').toUpperCase();d.funding=(d.funding||'CASH').toUpperCase();d.sem=d.sem||1;
     (course(d.course)?semsOf(d.course):SEMS).forEach(n=>{d['fee'+n]=d['fee'+n]||String(db.settings.feeDefault[d.course]?db.settings.feeDefault[d.course][n-1]/100:'');d['due'+n]=''});
-    try{ui.photo='';const v=readStudentForm(null,d,null);if(v.email&&ok.some(x=>x.email===v.email))throw new Error('Email repeated in the file');if(ok.some(x=>x.enrol===v.enrol))throw new Error('Enrolment no. repeated in the file');ok.push(v)}catch(e){bad.push(`Row ${i+2}: ${e.message}`)}});
+    try{ui.photo='';const v=readStudentForm(null,d,null);if(ok.some(x=>x.email===v.email))throw new Error('Email repeated in the file');if(ok.some(x=>x.enrol===v.enrol))throw new Error('Enrolment no. repeated in the file');ok.push(v)}catch(e){bad.push(`Row ${i+2}: ${e.message}`)}});
   ui.importRows=ok;$('#importOut').innerHTML=`<div class="panel" style="padding:12px"><p style="margin:0"><b>${ok.length}</b> ready to import${bad.length?`, <b class="t-bad">${bad.length}</b> with problems`:''}.</p>${bad.length?`<ul class="note">${bad.slice(0,20).map(b=>`<li>${E(b)}</li>`).join('')}</ul>`:''}
    ${ok.length?`<button class="btn primary" style="margin-top:10px" data-act="importGo">Import ${ok.length} students</button>`:''}</div>`}).catch(()=>toast('Could not read the file',true))};
 ACT.importGo=()=>{need('students.edit');const l=ui.importRows||[];l.forEach(v=>{v.dues=semsOf(v.course).map(n=>defaultDue(v.course,v.admissionYear,n));linkRef(v);const s=makeStudent({...v,fees:v.fees.map(x=>x.amount),createdBy:cur().name});db.students.push(s);});
-  log('Students imported','Student','',null,{count:l.length});ui.importRows=null;save();closeLayer();renderPage();toast(l.length+' students imported')};
+  log('Students imported','Student','',null,{count:l.length});ui.importRows=null;save();closeLayer();renderPage();toast(`${l.length} students imported`)};

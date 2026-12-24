@@ -1,0 +1,74 @@
+/* =====================================================================
+   Karve Trust theme: aubergine and saffron for the trust and NPCTE,
+   deep pine and lime for BHMS. Loaded last, so it only changes colour
+   and motion. Layout stays in style.css and npcte.css.
+   ===================================================================== */
+:root{
+  --bg:#f8f5f1; --surface:#ffffff; --sunk:#f1ece7; --line:#e6ddd5; --fg:#261a2e; --muted:#6a5e70;
+  --accent:#2b1740; --accent-soft:#efe8f5; --accent-fg:#ffffff; --marigold:#c8622d; --marigold-soft:#fcebdf;
+  --rail:#2b1740; --rail-fg:#d5c6e2; --rail-hover:#3a2456; --rail-active:#503072; --rail-active-fg:#ffd7b8; --rail-line:#47306a;
+  --art:#2b1740; --art-fg:#d5c6e2;
+}
+:root[data-inst="BHMS"]{
+  --bg:#f4f7f3; --sunk:#e9efe8; --line:#d8e2d8; --fg:#142a24; --muted:#546861;
+  --accent:#0f3d34; --accent-soft:#e0efe6; --marigold:#5c7f1e; --marigold-soft:#eef5da;
+  --rail:#0f3d34; --rail-fg:#bfdbd0; --rail-hover:#175044; --rail-active:#216253; --rail-active-fg:#e2f59a; --rail-line:#1d574a;
+  --art:#0f3d34; --art-fg:#bfdbd0;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#140e1a; --surface:#1d1526; --sunk:#271d33; --line:#372a45; --fg:#efe8f4; --muted:#ab9cb8;
+    --accent:#f2a36f; --accent-soft:#3d2417; --accent-fg:#22100a; --marigold:#f2a36f; --marigold-soft:#3d2417;
+    --rail:#1a1024; --rail-fg:#b7a6c6; --rail-hover:#2a1b3a; --rail-active:#3d2755; --rail-line:#31214a; --art:#1a1024;
+  }
+  :root[data-inst="BHMS"]:not([data-theme="light"]){
+    --bg:#0b1512; --surface:#111f1a; --sunk:#182a24; --line:#264038; --accent:#c7e56b; --accent-soft:#26330f; --accent-fg:#131a04;
+    --marigold:#c7e56b; --marigold-soft:#26330f; --rail:#0a1c17; --rail-hover:#12302a; --rail-active:#1b443a; --rail-line:#17392f; --art:#0a1c17;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#140e1a; --surface:#1d1526; --sunk:#271d33; --line:#372a45; --fg:#efe8f4; --muted:#ab9cb8;
+  --accent:#f2a36f; --accent-soft:#3d2417; --accent-fg:#22100a; --marigold:#f2a36f; --marigold-soft:#3d2417;
+  --rail:#1a1024; --rail-fg:#b7a6c6; --rail-hover:#2a1b3a; --rail-active:#3d2755; --rail-line:#31214a; --art:#1a1024;
+}
+:root[data-theme="dark"][data-inst="BHMS"]{
+  --bg:#0b1512; --surface:#111f1a; --sunk:#182a24; --line:#264038; --accent:#c7e56b; --accent-soft:#26330f; --accent-fg:#131a04;
+  --marigold:#c7e56b; --marigold-soft:#26330f; --rail:#0a1c17; --rail-hover:#12302a; --rail-active:#1b443a; --rail-line:#17392f; --art:#0a1c17;
+}
+
+.seal{background:linear-gradient(140deg,var(--marigold),var(--rail-active));color:#fff}
+.d-bank{fill:#0e7c86;background:#0e7c86}
+.m-bank{--tone:#0e7490}
+.pill.m-bank{background:#d9f1f7;color:#0b5568}
+.login-art{background:radial-gradient(120% 90% at 100% 0,var(--rail-active),transparent 55%),var(--art)}
+
+/* ---------- institution picker ---------- */
+.inst-cards{display:grid;gap:10px}
+.inst-card{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface);text-decoration:none;color:var(--fg);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.inst-card[data-inst="NPCTE"] .seal{background:#2b1740}
+.inst-card[data-inst="BHMS"] .seal{background:#0f3d34}
+.inst-card span{display:grid;gap:2px;flex:1;min-width:0}
+.inst-card small{color:var(--muted)}
+.inst-card i{font-style:normal;color:var(--marigold);transition:transform .18s ease}
+.inst-card:hover{transform:translateY(-2px);border-color:var(--marigold);box-shadow:0 10px 24px rgba(43,23,64,.12)}
+.inst-card:hover i{transform:translateX(4px)}
+
+/* ---------- evidence ---------- */
+.evidence-chip{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.evidence-chip img{width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.evidence-full{display:block;max-width:100%;border-radius:12px;border:1px solid var(--line)}
+
+/* ---------- motion ---------- */
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#page.enter .kpi,#page.enter .panel,#page.enter .scard,.login-form>*{animation:rise .36s cubic-bezier(.2,.7,.2,1) backwards}
+#page.enter .kpi:nth-child(2),.login-form>:nth-child(2){animation-delay:.04s}
+#page.enter .kpi:nth-child(3),.login-form>:nth-child(3){animation-delay:.08s}
+#page.enter .kpi:nth-child(4),.login-form>:nth-child(4){animation-delay:.12s}
+#page.enter .kpi:nth-child(n+5),.login-form>:nth-child(n+5){animation-delay:.16s}
+#page.enter .panel{animation-delay:.1s}
+.kpi,.btn{transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease,border-color .16s ease}
+.kpi:hover{transform:translateY(-2px);box-shadow:0 10px 22px rgba(38,26,46,.1)}
+.btn:active:not(:disabled){transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}

@@ -60,7 +60,7 @@ const EXP_FILTERS={
   students:{scope:'students',list:()=>[xfQ,xfCourse,xfSBatch,xfSem,xfCat,xfFund,xfRef,XF('status','Status','select',()=>[['','All status'],['ACTIVE','Active'],['LEFT','Left'],['PASSED','Passed']]),XF('dues','Dues','select',()=>[['','Dues: any'],['yes','Has dues'],['no','No dues']])]},
   'fees.collect':{scope:'fees.collect',list:()=>[xfQ,xfCourse,xfSBatch,xfSem,xfRef,XF('st','Status','select',()=>[['','All students'],['due','Fee due now'],['overdue','Overdue'],['paid','Fully paid (so far)']])]},
   'fees.dues':{scope:'fees.dues',list:()=>[xfQ,xfCourse,xfSBatch,xfSem,xfCat,xfFund,xfRef,XF('over','Overdue','select',()=>[['','Due + overdue'],['1','Only overdue']])]},
-  'fees.receipts':{scope:'fees.receipts',list:()=>[xfQ,XF('mode','Mode','select',()=>[['','All modes'],['CASH','Cash'],['CHEQUE','Cheque'],['UPI','UPI']]),xfSplit,XF('status','Status','select',()=>[['','All status'],['SUCCESS','Success'],['CANCELLED','Cancelled']]),xfPBatch,xfRef,xfFrom,xfTo]},
+  'fees.receipts':{scope:'fees.receipts',list:()=>[xfQ,XF('mode','Mode','select',modeOptions),xfSplit,XF('status','Status','select',()=>[['','All status'],['SUCCESS','Success'],['CANCELLED','Cancelled']]),xfPBatch,xfRef,xfFrom,xfTo]},
   'audit.tx':{scope:'audit.tx',list:()=>[xfQ,XF('modes','Mode','modes'),xfSplit,xfFrom,xfTo,xfCourse,xfPBatch,xfSem,xfCat,xfFund,xfRef,
     XF('status','Status','select',()=>[['','All status'],['SUCCESS','Success'],['CANCELLED','Cancelled'],['FAILED','Failed']]),XF('by','Entered by','select',()=>[['','Anyone'],...[...new Set(txAll().map(r=>r.by))].map(b=>[b,b])]),XF('min','Min amount (₹)','num'),XF('max','Max amount (₹)','num')]},
   'audit.cash':{scope:'cash.book',list:()=>[xfQ,XF('course','Course','select',()=>[['','All courses'],...cashCourses().map(c=>[c.id,c.name])]),XF('batch','Batch','select',()=>BATCH_OPTS(cashBook(cashIds('')).flatMap(e=>e.bats||[]))),
@@ -107,14 +107,14 @@ ACT.expFClear=()=>{const k=$('.exp').dataset.key;const F=EXP_FILTERS[k];F.list()
 
 /* ---------- change 18: every invoice of the listed rows in one PDF, in the same order as the list (office copy) ----------
    Student lists: each student's invoices (oldest first) in the list's order. Invoice lists: the rows themselves.
-   Left out: UPI payments still waiting for their invoice no. Cancelled invoices are included, marked CANCELLED. */
+   Left out: entries still waiting for verification. Cancelled invoices are included, marked CANCELLED. */
 const INV_MAX=1000,REP_MAX=500;
-const invOk=p=>!!p&&!!p.rc&&!p.needsRc&&(p.status==='SUCCESS'||p.status==='CANCELLED');
+const invOk=p=>!!p&&!!p.rc&&(p.status==='SUCCESS'||p.status==='CANCELLED');
 const invOrder=(a,b)=>a.invoiceDate<b.invoiceDate?-1:a.invoiceDate>b.invoiceDate?1:(a.entryAt||0)-(b.entryAt||0);
 const invsOfStudent=s=>db.payments.filter(p=>p.studentId===s.id&&invOk(p)).sort(invOrder);
 const uniqP=l=>{const seen=new Set();return l.filter(p=>p&&!seen.has(p.id)&&seen.add(p.id))};
 const pdfStamp=()=>{const d=new Date();return`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`};
-function invoicesPdf(list,title){return makePdf(g=>list.forEach((p,i)=>{if(i)g.newPage();receiptPdf(p,false,g)}),{title,author:db.college.name,date:pdfStamp()})}
+function invoicesPdf(list,title){return makePdf(g=>list.forEach((p,i)=>{if(i)g.newPage();receiptPdf(p,false,g)}),{title,author:college().name,date:pdfStamp()})}
 ['students','fees.collect','fees.dues'].forEach(k=>{EXPORTS[k].inv=rows=>uniqP(rows.flatMap(r=>invsOfStudent(r.s)));EXPORTS[k].rep=rows=>rows.map(r=>r.s)});
 ['fees.receipts','audit.tx'].forEach(k=>{EXPORTS[k].inv=rows=>uniqP(rows.filter(invOk))});
 EXPORTS['audit.cash'].inv=rows=>uniqP(rows.filter(e=>e.kind==='Fee cash').map(e=>e.pay).filter(invOk));
@@ -125,10 +125,10 @@ const stuDetails=s=>[['Enrolment no.',s.enrol],['Name',s.name],['Mobile',s.phone
   ['Admission reference',s.ref||''],['Status',statusLabel[s.status]],['Address',s.address||'']];
 const stuPays=s=>db.payments.filter(p=>p.studentId===s.id&&p.status!=='FAILED').sort(invOrder);
 function drawStudentReport(g,s,PW,PH){
-  const MX=36,W=PW-MX*2,NAVY='#14284b',INK='#1b2437',MUT='#5b6679',LINE='#d7dce5',BOX='#eef1f7';const c=db.college,sm=feeSum(s);let y=0;
+  const MX=36,W=PW-MX*2,NAVY='#2b1740',INK='#1b2437',MUT='#5b6679',LINE='#d7dce5',BOX='#eef1f7';const c=college(),sm=feeSum(s);let y=0;
   const fit=(t,w,size,bold)=>{t=pdfSafe(t);if(pdfW(t,size,bold)<=w)return t;while(t.length>1&&pdfW(t+'...',size,bold)>w)t=t.slice(0,-1);return t+'...'};
-  const head=()=>{g.rect(0,0,PW,52,NAVY);g.rect(0,52,PW,3,'#b8862b');g.text(MX,24,c.name,{size:12,bold:true,color:'#ffffff'});g.text(MX,40,`${c.short} ERP · ${(c.rcpt&&c.rcpt.address)||c.address}`,{size:8,color:'#d7def0'});
-    g.text(PW-MX,24,'Student report',{size:12,bold:true,color:'#f3d9a4',align:'right'});g.text(PW-MX,40,`Generated ${fmtT(Date.now())} by ${cur()?cur().name:'-'}`,{size:8,color:'#d7def0',align:'right'});y=80};
+  const head=()=>{g.rect(0,0,PW,52,NAVY);g.rect(0,52,PW,3,'#c8622d');g.text(MX,24,c.name,{size:12,bold:true,color:'#ffffff'});g.text(MX,40,`${c.short} ERP · ${(c.rcpt&&c.rcpt.address)||c.address}`,{size:8,color:'#d7def0'});
+    g.text(PW-MX,24,'Student report',{size:12,bold:true,color:'#ffd7b8',align:'right'});g.text(PW-MX,40,`Generated ${fmtT(Date.now())} by ${cur()?cur().name:'-'}`,{size:8,color:'#d7def0',align:'right'});y=80};
   const need=h=>{if(y+h>PH-36){g.newPage();head();g.text(MX,y,fit(s.name+' · '+s.enrol+' (continued)',W,10,true),{size:10,bold:true,color:INK});y+=18}};
   head();
   g.text(MX,y,fit(s.name,W,16,true),{size:16,bold:true,color:INK});y+=18;g.text(MX,y,fit(`${s.enrol} · ${course(s.course).name} · Batch ${defaultBatch(s)} · Semester ${s.sem} · ${statusLabel[s.status]}`,W,9.5),{size:9.5,color:MUT});y+=20;
@@ -146,16 +146,16 @@ function drawStudentReport(g,s,PW,PH){
     `Total fee Rs. ${amt2(sm.total)} · paid Rs. ${amt2(sm.paid)} · due now Rs. ${amt2(sm.payable)}`);
   const pays=stuPays(s);
   table('Invoices',[['Invoice no.',.14],['Date',.12],['Sem',.06],['Batch',.11],['Mode',.1],['Amount',.13,1],['Status',.12],['Remarks',.22]],
-    pays.map(p=>[p.rc||'Pending',fmtD(p.invoiceDate),String(p.sem),batchOf(p),modeName(p.mode),amt2(p.amount),p.needsRc?'To confirm':p.status==='SUCCESS'?'Paid':p.status==='CANCELLED'?'Cancelled':p.status,remarksText(p)]));
+    pays.map(p=>[p.rc||'Pending',fmtD(p.invoiceDate),String(p.sem),batchOf(p),modeName(p.mode),amt2(p.amount),p.status==='PENDING'?'To verify':p.status==='SUCCESS'?'Paid':p.status==='CANCELLED'?'Cancelled':p.status,remarksText(p)]));
 }
-function studentReportsPdf(list,title){const PW=595,PH=842;return makePdf(g=>list.forEach((s,i)=>{if(i)g.newPage();drawStudentReport(g,s,PW,PH)}),{title,author:db.college.name,date:pdfStamp()})}
+function studentReportsPdf(list,title){const PW=595,PH=842;return makePdf(g=>list.forEach((s,i)=>{if(i)g.newPage();drawStudentReport(g,s,PW,PH)}),{title,author:college().name,date:pdfStamp()})}
 function studentXlsx(s){const sm=feeSum(s);const pays=stuPays(s);
   const semCols=[XC('sem','Semester','int',m=>m.sem),XC('fee','Fee','money',m=>m.amount),XC('paid','Paid','money',m=>m.paid),XC('due','Due','money',m=>m.due),XC('dd','Due date','date',m=>m.dueDate||''),XC('st','Status','text',m=>m.overdue?'Overdue':m.status)];
   const invCols=[XC('rc','Invoice no','text',p=>rcShow(p)),XC('date','Invoice date','date',p=>p.invoiceDate),XC('sem','Semester','int',p=>p.sem),XC('batch','Batch','text',p=>batchOf(p)),XC('mode','Mode','text',p=>modeName(p.mode)),
-    XC('amount','Amount','money',p=>p.amount),XC('status','Status','text',p=>p.needsRc?'To confirm':({SUCCESS:'Paid',CANCELLED:'Cancelled'}[p.status]||p.status)),XC('ref','Cheque no / UPI ref','text',p=>p.chequeNo||p.upiRef||''),XC('rem','Remarks','text',p=>remarksText(p))];
+    XC('amount','Amount','money',p=>p.amount),XC('status','Status','text',p=>({PENDING:'To verify',SUCCESS:'Paid',CANCELLED:'Cancelled'}[p.status]||p.status)),XC('ref','Cheque no / UPI ref','text',p=>p.chequeNo||p.upiRef||''),XC('rem','Remarks','text',p=>remarksText(p))];
   const X={okRow:p=>p.status==='SUCCESS'};
   return xlsxBook([{name:'Details',meta:stuDetails(s)},{name:'Semester fees',cols:semCols,t:expTable({},semCols,sm.sems)},{name:'Invoices',cols:invCols,t:expTable(X,invCols,pays)}])}
-ACT.stuDl=el=>{need('students.view','download student data');const s=stu(el.dataset.id);if(!s)throw new Error('Student not found');guardStudent(s.id);const f=el.dataset.f;const name=`npcte-student-${s.enrol}-${today()}`;
+ACT.stuDl=el=>{need('students.view','download student data');const s=stu(el.dataset.id);if(!s)throw new Error('Student not found');guardStudent(s.id);const f=el.dataset.f;const name=`${college().short.toLowerCase()}-student-${s.enrol}-${today()}`;
   if(f==='xlsx')download(name+'.xlsx',studentXlsx(s),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   else download(name+'.pdf',pdfBytes(studentReportsPdf([s],'Student report '+s.enrol)),'application/pdf');
   log('Student data downloaded','Student',s.enrol,null,{format:f==='xlsx'?'Excel':'PDF'});save();toast(`${s.name}: ${f==='xlsx'?'Excel':'PDF'} downloaded`)};
@@ -190,13 +190,13 @@ ACT.expGo=()=>{const box=$('.exp');const k=box.dataset.key,X=EXPORTS[k];need(X.p
     const list=withFilters(ui.expF,()=>{const rows=X.rows();return fmt==='inv'?X.inv(rows):X.rep(rows)});
     if(!list.length)throw new Error(fmt==='inv'?'No invoices in this list':'No students in this list');
     const max=fmt==='inv'?INV_MAX:REP_MAX;if(list.length>max)throw new Error(`${list.length} ${fmt==='inv'?'invoices':'students'}: narrow the filters (at most ${max} in one PDF)`);
-    const slug=X.title.toLowerCase().replace(/[^a-z0-9]+/g,'-'),kind=fmt==='inv'?'invoices':'student-reports';const nm=`npcte-${slug===kind?slug:slug+'-'+kind}-${today()}`;
+    const slug=X.title.toLowerCase().replace(/[^a-z0-9]+/g,'-'),kind=fmt==='inv'?'invoices':'student-reports';const nm=`${college().short.toLowerCase()}-${slug===kind?slug:slug+'-'+kind}-${today()}`;
     download(nm+'.pdf',pdfBytes(fmt==='inv'?invoicesPdf(list,X.title+' - invoices'):studentReportsPdf(list,X.title+' - student reports')),'application/pdf');
     lsSet(EXP_KEY(k),JSON.stringify({cols:keys,fmt}));log('List exported',X.title,'',null,{rows:list.length,format:fmt==='inv'?'Invoices PDF':'Student reports PDF',filters:ftext||'screen'});save();
     closeLayer();toast(`${X.title}: ${list.length} ${fmt==='inv'?'invoices':'student reports'} in one PDF`);return}
   if(!keys.length)throw new Error('Tick at least one field');const all=X.cols();const cols=keys.map(k=>all.find(c=>c.k===k)).filter(Boolean);
   lsSet(EXP_KEY(k),JSON.stringify({cols:keys,fmt}));
-  const name=`npcte-${X.title.toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${today()}`;const ftext=EXP_FILTERS[k]?expFilterText(k):'';
+  const name=`${college().short.toLowerCase()}-${X.title.toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${today()}`;const ftext=EXP_FILTERS[k]?expFilterText(k):'';
   /* the whole file is built with the export's filters in place (rows, sub-title, totals) */
   const rows=withFilters(ui.expF,()=>{const rows=X.rows();const t=expTable(X,cols,rows);
     if(fmt==='csv')download(name+'.csv','﻿'+csvOf(cols.map(c=>c.label),[...t.body.map(r=>r.map((v,i)=>expText(cols[i],v,true))),...t.foot.map(r=>r.map((v,i)=>v==null?'':typeof v==='string'?v:expText(cols[i],v,true)))]),'text/csv;charset=utf-8');
@@ -289,11 +289,11 @@ function expPdf(X,cols,t,ftext){
   const hdrLines=cols.map((c,i)=>lines(c.label,ws[i],true));const hdrH=Math.max(...hdrLines.map(l=>l.length))*LH+PADY*2;
   const rows=[...t.body.map(r=>({r,foot:false})),...t.foot.map(r=>({r,foot:true}))].map(o=>{const ls=o.r.map((v,i)=>v==null?['']:lines(typeof v==='string'&&o.foot?v:cellTxt(cols[i],v),ws[i],o.foot));return{...o,ls,h:Math.max(...ls.map(l=>l.length))*LH+PADY*2}});
   const top0=84,bottom=PH-34;const pages=[[]];let y=top0+hdrH;rows.forEach(r=>{if(y+r.h>bottom&&pages.at(-1).length){pages.push([]);y=top0+hdrH}pages.at(-1).push(r);y+=r.h});
-  const c=db.college,n=pages.length,now=Date.now(),stamp=istDate(now).replace(/-/g,'');
+  const c=college(),n=pages.length,now=Date.now(),stamp=istDate(now).replace(/-/g,'');
   return makePdf(g=>{pages.forEach((pg,pi)=>{if(pi)g.newPage();
-    g.rect(0,0,PW,52,'#14284b');g.rect(0,52,PW,3,'#b8862b');
+    g.rect(0,0,PW,52,'#2b1740');g.rect(0,52,PW,3,'#c8622d');
     g.text(MX,24,c.name,{size:12.5,bold:true,color:'#ffffff'});g.text(MX,40,`${c.short} ERP · ${(c.rcpt&&c.rcpt.address)||c.address}`,{size:8,color:'#d7def0'});
-    g.text(PW-MX,24,X.title,{size:12.5,bold:true,color:'#f3d9a4',align:'right'});g.text(PW-MX,40,`${t.body.length.toLocaleString('en-IN')} rows`,{size:8,color:'#d7def0',align:'right'});
+    g.text(PW-MX,24,X.title,{size:12.5,bold:true,color:'#ffd7b8',align:'right'});g.text(PW-MX,40,`${t.body.length.toLocaleString('en-IN')} rows`,{size:8,color:'#d7def0',align:'right'});
     /* change 13: the filters used for this file, under the title (shortened to one line if very long) */
     const fit=(s,w)=>{s=pdfSafe(s);if(pdfW(s,8)<=w)return s;while(s.length>3&&pdfW(s+'...',8)>w)s=s.slice(0,-1);return s+'...'};
     g.text(MX,66,fit((X.sub?X.sub()+' · ':'')+`Generated ${fmtT(now)} by ${cur()?cur().name:'-'}`,avail),{size:8,color:'#5b6679'});
